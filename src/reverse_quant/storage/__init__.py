@@ -8,7 +8,7 @@ Production migration path:
     DB, so all of the above are local changes.
 """
 
-from reverse_quant.storage.models import Alert, Base, Enrichment, Event, Triage
+from reverse_quant.storage.models import Alert, Base, Enrichment, Event, MonitorCursor, Triage
 from reverse_quant.storage.repository import EventRepository, engine_from_url
 
 __all__ = [
@@ -17,6 +17,7 @@ __all__ = [
     "Enrichment",
     "Event",
     "EventRepository",
+    "MonitorCursor",
     "Triage",
     "engine_from_url",
 ]

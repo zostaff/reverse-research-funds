@@ -96,3 +96,22 @@ class Alert(Base):
     payload_json: Mapped[str] = mapped_column(Text)
 
     event: Mapped[Event] = relationship(back_populates="alerts")
+
+
+class MonitorCursor(Base):
+    """Per-monitor / per-entity / per-form high-watermark for incremental polling.
+
+    Without this, every poll re-fetches the historical tail (last N filings per
+    form per CIK) and relies on the Deduplicator to drop them. With it, each
+    monitor's `_poll` filters Atom entries by `updated > last_seen_at` before
+    even constructing a MonitorEvent.
+    """
+
+    __tablename__ = "monitor_cursors"
+
+    # Composite primary key: (source, entity_id, event_type)
+    source: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

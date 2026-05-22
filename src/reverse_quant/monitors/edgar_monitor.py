@@ -15,7 +15,8 @@ Production hardening checklist (not implemented here):
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -24,6 +25,9 @@ import structlog
 from reverse_quant.edgar.fetch import EDGAR_BASE, EdgarClient
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
+
+if TYPE_CHECKING:
+    from reverse_quant.storage.repository import EventRepository
 
 log = structlog.get_logger(__name__)
 
@@ -44,11 +48,17 @@ class EdgarMonitor:
         form_types: tuple[str, ...] = ("13F-HR", "13D", "13G", "ADV"),
         max_per_cik: int = 20,
         client: httpx.AsyncClient | None = None,
+        repository: EventRepository | None = None,
     ) -> None:
         if not user_agent or "@" not in user_agent:
             raise ValueError(
                 "SEC requires a User-Agent containing contact info — "
                 "e.g. 'Your Name your@email.com'"
+            )
+        if "noreply" in user_agent.lower() or "users.noreply.github" in user_agent.lower():
+            raise ValueError(
+                "SEC blocks noreply / users.noreply.github email domains in "
+                "User-Agent. Use a real contact address."
             )
         self.tracked_ciks = [c.lstrip("0").zfill(10) for c in tracked_ciks]
         self.user_agent = user_agent
@@ -56,6 +66,10 @@ class EdgarMonitor:
         self.max_per_cik = max_per_cik
         self._client = client
         self._owns_client = client is None
+        # When set, the monitor uses per-CIK high-watermark cursors to skip
+        # already-seen entries before constructing events. Without it, every
+        # poll re-fetches the historical tail and the Deduplicator drops them.
+        self.repository = repository
 
     # ----- Monitor protocol ----------------------------------------------
 
@@ -92,12 +106,40 @@ class EdgarMonitor:
             except httpx.HTTPError as exc:
                 log.warning("edgar.fetch_failed", cik=cik, form=form, error=str(exc))
                 continue
-            events.extend(self._parse_atom(xml, cik=cik, form=form, source_url=url))
+            cursor = self._cursor_for(cik, form)
+            new_events = self._parse_atom(
+                xml, cik=cik, form=form, source_url=url, since=cursor
+            )
+            events.extend(new_events)
+            if new_events and self.repository is not None:
+                updated_stamps = [
+                    ts for ts in (_event_updated(e) for e in new_events) if ts is not None
+                ]
+                if updated_stamps:
+                    self.repository.upsert_cursor(
+                        source=self.source_name,
+                        entity_id=cik,
+                        event_type=form,
+                        last_seen_at=max(updated_stamps),
+                    )
             await asyncio.sleep(0)  # let the limiter breathe between forms
         return events
 
+    def _cursor_for(self, cik: str, form: str) -> datetime | None:
+        if self.repository is None:
+            return None
+        return self.repository.get_cursor(
+            source=self.source_name, entity_id=cik, event_type=form
+        )
+
     def _parse_atom(
-        self, xml: str, *, cik: str, form: str, source_url: str
+        self,
+        xml: str,
+        *,
+        cik: str,
+        form: str,
+        source_url: str,
+        since: datetime | None = None,
     ) -> list[MonitorEvent]:
         try:
             root = ET.fromstring(xml)
@@ -107,14 +149,30 @@ class EdgarMonitor:
         out: list[MonitorEvent] = []
         for entry in root.iter(f"{ATOM_NS}entry"):
             ev = _entry_to_event(entry, cik=cik, form=form, fallback_url=source_url)
-            if ev is not None:
-                out.append(ev)
+            if ev is None:
+                continue
+            if since is not None:
+                ev_updated = _event_updated(ev)
+                if ev_updated is not None and ev_updated <= since:
+                    continue
+            out.append(ev)
         return out
 
     def _http(self) -> EdgarClient:
         if self._client is not None:
             return EdgarClient(user_agent=self.user_agent, client=self._client)
         return EdgarClient(user_agent=self.user_agent)
+
+
+def _event_updated(event: MonitorEvent) -> datetime | None:
+    """Parse the Atom `updated` field stored in metadata."""
+    raw = event.metadata.get("updated")
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
 
 
 def _entry_to_event(

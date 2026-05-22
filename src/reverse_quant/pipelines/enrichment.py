@@ -17,11 +17,8 @@ case-specific rule augmentation. Empty default; see `PatternLibrary` docstring.
 
 from __future__ import annotations
 
-import contextlib
 from collections import Counter
 from datetime import datetime
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from pydantic import BaseModel, Field
 
@@ -80,35 +77,6 @@ class EnrichedEvent(BaseModel):
 
 
 # ----- helpers -------------------------------------------------------------
-
-
-def _event_as_pdf(event: MonitorEvent) -> Path:
-    """Wrap raw event text into a tiny PDF so CachedCorpus can ingest it."""
-    body = (
-        event.raw_content[:1500]
-        .replace("(", "\\(")
-        .replace(")", "\\)")
-        .encode("utf-8", errors="replace")
-    )
-    stream = b"BT /F1 10 Tf 50 750 Td (" + body + b") Tj ET\n"
-    pdf = (
-        b"%PDF-1.1\n"
-        b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-        b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/"
-        b"Contents 4 0 R/Resources<<>>>>endobj\n"
-        b"4 0 obj<</Length "
-        + str(len(stream)).encode()
-        + b">>stream\n"
-        + stream
-        + b"endstream endobj\n"
-        b"xref\n0 5\n0000000000 65535 f \n0000000010 00000 n \n0000000060 00000 n \n"
-        b"0000000110 00000 n \n0000000200 00000 n \n"
-        b"trailer<</Size 5/Root 1 0 R>>\nstartxref\n260\n%%EOF\n"
-    )
-    with NamedTemporaryFile(suffix=".pdf", delete=False) as f:
-        f.write(pdf)
-        return Path(f.name)
 
 
 def _claim_key(c: Contradiction) -> str:
@@ -250,15 +218,15 @@ def enrich_event(
     )
 
     cost_before = client.total_cost_so_far()
-    pdf_path = _event_as_pdf(event)
-    try:
-        corpus = CachedCorpus(pdf_paths=[pdf_path], client=client)
-        per_run: list[HostileReviewResult] = []
-        for _ in range(max(ensemble_size, 1)):
-            per_run.append(hostile_review(corpus, hypothesis))
-    finally:
-        with contextlib.suppress(OSError):
-            pdf_path.unlink()
+    # Ingest raw event content directly as a text block — no synthetic-PDF hack.
+    corpus = CachedCorpus(
+        client=client,
+        text_blocks=[event.raw_content],
+        document_labels=[f"{event.source}:{event.event_type}:{event.event_id}"],
+    )
+    per_run: list[HostileReviewResult] = []
+    for _ in range(max(ensemble_size, 1)):
+        per_run.append(hostile_review(corpus, hypothesis))
     cost_after = client.total_cost_so_far()
 
     consensus, agreement = _agreement([r.contradictions for r in per_run])

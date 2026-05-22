@@ -9,13 +9,43 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from reverse_quant.storage.models import Alert, Base, Enrichment, Event, Triage
+from reverse_quant.storage.models import (
+    Alert,
+    Base,
+    Enrichment,
+    Event,
+    MonitorCursor,
+    Triage,
+)
+
+# Allowlist of source-URL hosts the repository will persist events from.
+# Refusal is a hard error — protects against a misbehaving / compromised monitor
+# poisoning the DB with attacker-controlled URLs.
+DEFAULT_ALLOWED_HOSTS: frozenset[str] = frozenset({
+    "www.sec.gov",
+    "efts.sec.gov",
+    "data.sec.gov",
+    "www.sebi.gov.in",
+    "www.fca.org.uk",
+    "www.esma.europa.eu",
+    "www.bafin.de",
+    "www.uspto.gov",
+    "developer.uspto.gov",
+    "patentsview.org",
+    "www.courtlistener.com",
+    "api.github.com",
+    "github.com",
+})
+
+
+class DisallowedSourceURLError(ValueError):
+    """Raised when an event's source_url host is not on the allowlist."""
 
 
 def engine_from_url(url: str = "sqlite:///reverse_quant.db", *, echo: bool = False) -> Engine:
@@ -28,12 +58,33 @@ def engine_from_url(url: str = "sqlite:///reverse_quant.db", *, echo: bool = Fal
 class EventRepository:
     """All DB writes/reads for the monitoring pipeline."""
 
-    def __init__(self, engine: Engine) -> None:
+    def __init__(
+        self,
+        engine: Engine,
+        *,
+        allowed_source_hosts: frozenset[str] | None = None,
+    ) -> None:
         self.engine = engine
         self._sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
+        self.allowed_source_hosts = (
+            allowed_source_hosts if allowed_source_hosts is not None else DEFAULT_ALLOWED_HOSTS
+        )
 
     def _session(self) -> Session:
         return self._sessionmaker()
+
+    # ----- URL safety -----------------------------------------------------
+
+    def _check_source_url(self, source_url: str) -> None:
+        from urllib.parse import urlparse
+
+        host = (urlparse(source_url).hostname or "").lower()
+        if host and host not in self.allowed_source_hosts:
+            raise DisallowedSourceURLError(
+                f"source_url host {host!r} is not in the allowlist. "
+                f"Allowed: {sorted(self.allowed_source_hosts)}. "
+                "Extend the allowlist by passing `allowed_source_hosts=` to EventRepository."
+            )
 
     # ----- events ----------------------------------------------------------
 
@@ -42,7 +93,11 @@ class EventRepository:
             return s.get(Event, event_id) is not None
 
     def save_event(self, event: Any) -> None:
-        """Persist a MonitorEvent (duck-typed to avoid an import cycle)."""
+        """Persist a MonitorEvent (duck-typed to avoid an import cycle).
+
+        Rejects events whose `source_url` host is not on the allowlist.
+        """
+        self._check_source_url(event.source_url)
         row = Event(
             id=event.event_id,
             source=event.source,
@@ -154,6 +209,47 @@ class EventRepository:
             return list(
                 s.scalars(select(Alert).where(Alert.event_id == event_id))
             )
+
+    # ----- monitor cursors ------------------------------------------------
+
+    def get_cursor(
+        self, *, source: str, entity_id: str, event_type: str
+    ) -> datetime | None:
+
+        with self._session() as s:
+            row = s.get(
+                MonitorCursor,
+                {"source": source, "entity_id": entity_id, "event_type": event_type},
+            )
+            if row is None:
+                return None
+            # SQLite strips tzinfo on round-trip. Coerce naive → UTC so callers
+            # can compare against tz-aware datetimes without surprises.
+            ts = row.last_seen_at
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=UTC)
+            return ts
+
+    def upsert_cursor(
+        self,
+        *,
+        source: str,
+        entity_id: str,
+        event_type: str,
+        last_seen_at: datetime,
+    ) -> None:
+        from datetime import datetime as _dt
+
+        row = MonitorCursor(
+            source=source,
+            entity_id=entity_id,
+            event_type=event_type,
+            last_seen_at=last_seen_at,
+            updated_at=_dt.now(last_seen_at.tzinfo),
+        )
+        with self._session() as s:
+            s.merge(row)
+            s.commit()
 
     # ----- full provenance lookup -----------------------------------------
 

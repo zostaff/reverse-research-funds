@@ -27,17 +27,34 @@ class CachedCorpus:
 
     def __init__(
         self,
-        pdf_paths: list[Path],
-        client: AnthropicClient,
+        pdf_paths: list[Path] | None = None,
+        client: AnthropicClient | None = None,
         *,
         document_labels: list[str] | None = None,
+        text_blocks: list[str] | None = None,
     ) -> None:
-        if not pdf_paths:
-            raise ValueError("CachedCorpus requires at least one PDF path")
-        self.pdf_paths = [Path(p) for p in pdf_paths]
-        self.labels = document_labels or [p.name for p in self.pdf_paths]
-        if len(self.labels) != len(self.pdf_paths):
-            raise ValueError("document_labels length must match pdf_paths length")
+        """Build a cached corpus from PDFs and/or text blocks.
+
+        Either `pdf_paths` or `text_blocks` (or both) must be non-empty. Text
+        blocks are useful for ingesting non-PDF content (RSS entries, Atom
+        feeds, captured HTML) without the synthetic-PDF wrapper hack.
+        """
+        if client is None:
+            raise ValueError("client is required")
+        self.pdf_paths = [Path(p) for p in (pdf_paths or [])]
+        self.text_blocks = list(text_blocks or [])
+        if not self.pdf_paths and not self.text_blocks:
+            raise ValueError(
+                "CachedCorpus requires at least one of pdf_paths or text_blocks"
+            )
+        default_labels = [p.name for p in self.pdf_paths] + [
+            f"text-block-{i}" for i in range(len(self.text_blocks))
+        ]
+        self.labels = document_labels or default_labels
+        if len(self.labels) != len(self.pdf_paths) + len(self.text_blocks):
+            raise ValueError(
+                "document_labels length must match pdf_paths + text_blocks length"
+            )
         self.client = client
         self._document_blocks = self._build_document_blocks()
         self._queries_executed = 0
@@ -92,7 +109,10 @@ class CachedCorpus:
 
     @property
     def total_tokens_loaded(self) -> int:
-        return sum(estimate_pdf_tokens(p) for p in self.pdf_paths)
+        pdf_tokens = sum(estimate_pdf_tokens(p) for p in self.pdf_paths)
+        # crude: ~4 bytes per token for text
+        text_tokens = sum(max(len(t.encode("utf-8")) // 4, 1) for t in self.text_blocks)
+        return pdf_tokens + text_tokens
 
     @property
     def queries_executed(self) -> int:
@@ -136,6 +156,9 @@ class CachedCorpus:
 
     def _build_document_blocks(self) -> list[dict[str, Any]]:
         blocks: list[dict[str, Any]] = []
+        n_total = len(self.pdf_paths) + len(self.text_blocks)
+        last_idx = n_total - 1
+
         for idx, path in enumerate(self.pdf_paths):
             data = base64.standard_b64encode(path.read_bytes()).decode("ascii")
             block: dict[str, Any] = {
@@ -147,8 +170,24 @@ class CachedCorpus:
                 },
                 "title": self.labels[idx],
             }
-            # cache_control only on the LAST document block — caches the full prefix.
-            if idx == len(self.pdf_paths) - 1:
+            if idx == last_idx:
                 block["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
             blocks.append(block)
+
+        offset = len(self.pdf_paths)
+        for j, text in enumerate(self.text_blocks):
+            idx = offset + j
+            block = {
+                "type": "document",
+                "source": {
+                    "type": "text",
+                    "media_type": "text/plain",
+                    "data": text,
+                },
+                "title": self.labels[idx],
+            }
+            if idx == last_idx:
+                block["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
+            blocks.append(block)
+
         return blocks
