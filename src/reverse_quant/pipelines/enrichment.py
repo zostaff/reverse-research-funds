@@ -161,6 +161,34 @@ def _filter_verified(
 # ----- public API ----------------------------------------------------------
 
 
+def _extract_document_map_from_text(
+    event: MonitorEvent, client: AnthropicClient
+) -> DocumentMap | None:
+    """Run document_map on a text-mode corpus over the event body. Returns None
+    on failure (parse errors, malformed model output) — enrichment continues."""
+    corpus = CachedCorpus(
+        client=client,
+        text_blocks=[event.raw_content],
+        document_labels=[f"map:{event.event_id}"],
+    )
+    prompt = (
+        "Extract the structural map of the attached event document. "
+        "Return ONLY a JSON object matching the DocumentMap schema "
+        "(entities, instruments, timeframes, alleged_actions, "
+        "monetary_figures, regulatory_articles, key_tables, plus title/document_type). "
+        "Be conservative — omit fields you cannot ground in the text."
+    )
+    try:
+        return corpus.query_json(prompt, DocumentMap, max_tokens=2048)
+    except Exception:  # don't let a soft technique failure poison enrichment
+        return None
+
+
+# Heuristic: only spend tokens on document_map for events with enough content
+# to actually be worth a structural pass.
+_DOCMAP_MIN_CHARS = 2000
+
+
 def enrich_event(
     event: MonitorEvent,
     triage: TriageResult,
@@ -172,13 +200,14 @@ def enrich_event(
 ) -> EnrichedEvent:
     """Run ensemble hostile_review + provenance verification.
 
-    Reuses the existing `hostile_review` technique. Each ensemble run is fed
-    the SAME corpus (the cache is warm after the first call). Variation comes
-    from the LLM's natural sampling — temperature defaults to 0, but
-    intermediate caching does not collapse the runs into identical outputs.
+    Honors triage.suggested_enrichment:
+      - "full"  → ensemble_size runs of hostile_review + document_map if content is large
+      - "light" → ensemble_size=1, no document_map (cheapest meaningful pass)
+      - "skip"  → returns a zero-cost EnrichedEvent record
 
-    Returns a fully-provenanced EnrichedEvent. NEVER returns claims whose
-    quotes failed verification against the source document.
+    Reuses the existing `hostile_review` and `document_map` techniques. Returns
+    a fully-provenanced EnrichedEvent. NEVER returns claims whose quotes
+    failed verification against the source document.
     """
     if not triage.is_significant or triage.suggested_enrichment == "skip":
         # Even skipped events get an EnrichedEvent record (for the audit log) —
@@ -217,6 +246,9 @@ def enrich_event(
         "The event materially changes the entity's risk or strategy disclosure."
     )
 
+    is_light = triage.suggested_enrichment == "light"
+    effective_ensemble = 1 if is_light else max(ensemble_size, 1)
+
     cost_before = client.total_cost_so_far()
     # Ingest raw event content directly as a text block — no synthetic-PDF hack.
     corpus = CachedCorpus(
@@ -225,8 +257,13 @@ def enrich_event(
         document_labels=[f"{event.source}:{event.event_type}:{event.event_id}"],
     )
     per_run: list[HostileReviewResult] = []
-    for _ in range(max(ensemble_size, 1)):
+    for _ in range(effective_ensemble):
         per_run.append(hostile_review(corpus, hypothesis))
+
+    document_map_result: DocumentMap | None = None
+    if not is_light and len(event.raw_content) >= _DOCMAP_MIN_CHARS:
+        document_map_result = _extract_document_map_from_text(event, client)
+
     cost_after = client.total_cost_so_far()
 
     consensus, agreement = _agreement([r.contradictions for r in per_run])
@@ -264,10 +301,10 @@ def enrich_event(
     return EnrichedEvent(
         event_id=event.event_id,
         triage_result=triage,
-        document_map=None,
+        document_map=document_map_result,
         hostile_review=verified_review,
         triangulation_results=[],
-        ensemble_runs=max(ensemble_size, 1),
+        ensemble_runs=effective_ensemble,
         ensemble_agreement=agreement,
         evidence_trails=trails,
         confidence=confidence,

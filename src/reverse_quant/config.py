@@ -45,6 +45,12 @@ class Config(BaseSettings):
     # If True, client logs full request/response without making a real API call.
     dry_run: bool = False
 
+    # Cost-overrun circuit breaker for the monitoring loop. When the
+    # orchestrator's tracked daily enrichment spend exceeds this cap (USD),
+    # subsequent significant events are stored + triaged but NOT enriched
+    # until the next UTC day. Set to 0 to disable the breaker.
+    daily_cost_cap_usd: float = 0.0
+
 
 @lru_cache(maxsize=1)
 def get_config() -> Config:

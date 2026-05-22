@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date
 
 import structlog
 
@@ -34,6 +35,7 @@ class MonitoringOrchestrator:
         alert_channels: list[AlertChannel],
         *,
         ensemble_size: int = 3,
+        daily_cost_cap_usd: float | None = None,
     ) -> None:
         self.monitors = monitors
         self.triage_client = triage_client
@@ -42,6 +44,28 @@ class MonitoringOrchestrator:
         self.alert_channels = alert_channels
         self.ensemble_size = ensemble_size
         self.dedup = Deduplicator(repository)
+        # Cost-overrun circuit breaker. Falls back to the client config's cap;
+        # 0 means "no breaker". Tracked per UTC day.
+        self.daily_cost_cap_usd = (
+            daily_cost_cap_usd
+            if daily_cost_cap_usd is not None
+            else enrichment_client.config.daily_cost_cap_usd
+        )
+        self._spend_day: date | None = None
+        self._spend_today_usd: float = 0.0
+
+    def _check_budget_resets(self) -> None:
+        """Reset the daily spend counter at UTC midnight."""
+        today = utc_now().date()
+        if self._spend_day != today:
+            self._spend_day = today
+            self._spend_today_usd = 0.0
+
+    def _budget_exhausted(self) -> bool:
+        if self.daily_cost_cap_usd <= 0:
+            return False
+        self._check_budget_resets()
+        return self._spend_today_usd >= self.daily_cost_cap_usd
 
     async def run_once(self) -> dict[str, int]:
         """Single sweep across all monitors. Returns counts per stage."""
@@ -51,6 +75,7 @@ class MonitoringOrchestrator:
             "triaged": 0,
             "significant": 0,
             "enriched": 0,
+            "enrichment_skipped_over_budget": 0,
             "alerts_sent": 0,
             "alerts_failed": 0,
             "monitor_errors": 0,
@@ -79,12 +104,23 @@ class MonitoringOrchestrator:
                 continue
             stats["significant"] += 1
 
+            if self._budget_exhausted():
+                stats["enrichment_skipped_over_budget"] += 1
+                log.info(
+                    "orchestrator.budget_exhausted",
+                    spent_today_usd=self._spend_today_usd,
+                    cap_usd=self.daily_cost_cap_usd,
+                )
+                continue
+
             enriched = enrich_event(
                 ev,
                 triage,
                 self.enrichment_client,
                 ensemble_size=self.ensemble_size,
             )
+            self._check_budget_resets()
+            self._spend_today_usd += float(enriched.enrichment_cost_usd)
             self.repository.save_enrichment(enriched)
             stats["enriched"] += 1
 

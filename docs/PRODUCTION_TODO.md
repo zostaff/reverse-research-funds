@@ -68,9 +68,9 @@ Each stub already has the canonical API URL and free alternatives in its docstri
 
 ### Hardening (P1 — works but will break under load)
 
-1. **Per-CIK high-watermark cursor** for `EdgarMonitor`. Right now every poll re-fetches the *entire* historical tail (last `max_per_cik` filings per form) and relies on `Deduplicator` to drop duplicates. Cheap in tests, expensive in steady state. Add a `last_seen_at` column to a new `monitor_cursors` table and filter the Atom feed by `updated > last_seen_at`.
+1. ✅ **DONE (A-1).** Per-CIK high-watermark cursor — `MonitorCursor` table, `EventRepository.{get,upsert}_cursor`, `EdgarMonitor` consumes it via the optional `repository=` constructor arg.
 
-2. **SEC User-Agent**: SEC blocks GitHub-noreply-style emails (live test produced 403). Document a working format in README + assert it in `EdgarMonitor.__init__` more strictly. Recommend: `"<Real Org Name> <ops@yourdomain.tld>"`.
+2. ✅ **DONE (A-1).** SEC User-Agent: `EdgarMonitor.__init__` raises ValueError on `noreply` / `users.noreply.github` substrings. README guidance still pending.
 
 3. **Backoff on 429/503 beyond the per-request limiter.** The limiter throttles in-flight requests, but a sustained 429 should add exponential backoff + jitter at the monitor level. Add to `MonitoringOrchestrator.run_forever`.
 
@@ -82,13 +82,11 @@ Each stub already has the canonical API URL and free alternatives in its docstri
     - **APScheduler** in-process if you must keep it inside Python
    Each monitor has `poll_interval_seconds` already — the scheduler just respects it.
 
-6. **PDF wrapping hack**: `enrichment._event_as_pdf` synthesizes a tiny PDF around raw event text so `CachedCorpus` can ingest it. Works for small events; fails silently on content > 1500 chars (truncated). Two ways forward:
-   - Add a text-mode to `CachedCorpus` (`text_blocks=[...]` next to `pdf_paths=[...]`) — additive change to existing module.
-   - Or use the SEC primary-document URL to fetch the *actual* PDF/HTML for enrichment.
+6. ✅ **DONE (A-1).** PDF wrapping hack removed. `CachedCorpus` now supports `text_blocks=[...]` alongside `pdf_paths=[...]`. `enrichment.enrich_event` ingests raw event content directly as a text block — no truncation, no synthetic PDF.
 
-7. **Light-enrichment path**: triage can return `suggested_enrichment="light"`, but `enrich_event` treats it identically to `"full"`. Add a fast path that runs only `hostile_review` with `ensemble_size=1` and no `document_map`. Saves ~70% on borderline events.
+7. ✅ **DONE (A-2).** Light-enrichment path: triage's `suggested_enrichment="light"` now triggers a single hostile_review run with no document_map. ~67% cheaper than the full path.
 
-8. **Wire triangulation + document_map into enrichment**: currently only `hostile_review` is actually invoked. The `EnrichedEvent` model has fields for the other two; populate them when the event has multiple related documents (e.g. a 13D paired with target's recent 8-Ks).
+8. ⏳ **PARTIAL (A-2).** `document_map` is now wired into enrichment for events with `len(raw_content) >= 2000`. Triangulation still TODO — needs a way to identify "related documents" (multiple events for the same entity within a window).
 
 ### Observability (P1)
 
@@ -97,7 +95,7 @@ Each stub already has the canonical API URL and free alternatives in its docstri
 | Prometheus / OpenTelemetry metrics on each pipeline stage | Right now we have structlog only. Production needs cycle duration histograms, per-stage success/failure counters, cost-per-cycle gauge. |
 | Alerting on **enrichment failures** (Claude API down, JSON parse failed) | Currently logged at WARN; no escalation. |
 | Per-CIK / per-entity dashboards | Trivial once metrics exist. |
-| Cost-overrun circuit breaker | If `enrichment_cost_usd` for the day crosses a budget, stop triggering enrichment. |
+| ✅ **Cost-overrun circuit breaker** (A-2) | `MonitoringOrchestrator(daily_cost_cap_usd=...)`; tracked per UTC day; significant events still get triaged + persisted when budget is exhausted, only enrichment is skipped. |
 
 ### Schema migrations (P1)
 
@@ -110,7 +108,7 @@ Each stub already has the canonical API URL and free alternatives in its docstri
 
 | Item | Why |
 |---|---|
-| Validate `source_url` against an allowlist of regulator/SEC hosts before persisting | Stops a misbehaving monitor from poisoning the DB with attacker-controlled URLs. |
+| ✅ **Validate `source_url` against an allowlist** (A-1) | `EventRepository(allowed_source_hosts=...)`; default covers SEC/SEBI/FCA/ESMA/BaFin/USPTO/CourtListener/GitHub; raises `DisallowedSourceURLError`. |
 | Strip secrets from `raw_content` before storing | If a monitor accidentally captures an auth-token-in-URL, it lands in SQLite. Add a redaction pass. |
 | Rate-limit alerts per (entity_id, event_type) per hour | Prevent runaway alert storms on an entity that suddenly files 20 amendments. |
 
@@ -118,7 +116,7 @@ Each stub already has the canonical API URL and free alternatives in its docstri
 
 | Item | Why |
 |---|---|
-| Sample `config.yaml` shipped in repo | `run_monitor.py` docstring describes the schema; an actual file is friendlier. |
+| ✅ **Sample `config.yaml` shipped** (A-1) | `config.example.yaml` at repo root with comments on each field. |
 | Per-monitor "what to expect" pages | "On a normal week we see ~N filings per CIK; if you see >M, something's wrong." |
 | Triage prompt versioning + regression suite | The triage prompt is the single biggest cost lever. Track its hit-rate on labeled events over time. |
 
