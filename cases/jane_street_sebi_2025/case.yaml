@@ -1,0 +1,32 @@
+slug: jane_street_sebi_2025
+title: "Jane Street / SEBI interim order (July 2025)"
+subject: "Jane Street Group"
+regulator: "SEBI"
+date: 2025-07-03
+
+documents:
+  - role: primary
+    path: data/raw/sebi_jane_street_2025_07_03.pdf
+    url: https://www.sebi.gov.in/sebi_data/attachdocs/jul-2025/1751584518593.pdf
+    description: "SEBI interim order — Jane Street Group, July 2025"
+
+hypothesis: |
+  The respondent ran a leveraged short straddle on the BANKNIFTY weekly options,
+  hedged the gamma in the morning by buying the underlying index basket in size
+  sufficient to lift the index, then unwound the hedge in the afternoon after
+  the options had decayed, capturing the leverage spread.
+
+techniques:
+  - document_map
+  - hostile_review
+  - adversarial_interrogation
+
+adversarial_args:
+  document_role: regulator
+  adversary_role: respondent defense team
+  n_weaknesses: 7
+
+notes: |
+  Public regulatory document; analysis below is a methodology demonstration,
+  not a determination of fact. Independent verification required for any
+  conclusion drawn from model output.

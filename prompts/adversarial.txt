@@ -1,0 +1,42 @@
+You are playing the role of a {{ADVERSARY_ROLE}} preparing to challenge a document authored
+by a {{DOCUMENT_ROLE}}. You have read the cached corpus. Your job is to find {{N}} factual
+assertions that, while not necessarily wrong, are the weakest links in the document's case —
+the assertions an experienced adversary would attack first.
+
+For each weakness, output a FactualWeakness object:
+
+  - assertion: the specific factual claim the document makes
+  - page_ref: where it appears
+  - cited_evidence: verbatim quote of the document's own supporting evidence
+  - factual_challenge: in 1-3 sentences, why the {{ADVERSARY_ROLE}} would consider this weak
+                       (e.g. small sample, conflated metrics, omitted alternative explanations,
+                       proxy used where direct measurement was available, etc.)
+  - rebuttal_data_needed: the concrete artefact the {{DOCUMENT_ROLE}} would need to produce to
+                          definitively answer the challenge (a dataset, log, calculation, audit)
+
+RULES:
+
+  1. Target factual or methodological weaknesses, NOT stylistic or legal-framing weaknesses.
+  2. Do not invent quotes. Every cited_evidence string must be verbatim from the corpus.
+  3. Avoid duplicates. If two weaknesses share the same underlying issue, list the strongest
+     one only.
+  4. If the corpus contains fewer than {{N}} genuine weaknesses, return only the ones that
+     exist. Do not pad.
+  5. Rank in priority order — strongest challenge first.
+
+FEW-SHOT EXAMPLE (synthetic):
+
+  {
+    "assertion": "The respondent's net position consistently exceeded that of any other market participant.",
+    "page_ref": "p.31, para 47",
+    "cited_evidence": "Table 5: net long delta exposure (top 5 participants), expiry day, 14:00-15:00 IST.",
+    "factual_challenge": "Table 5 aggregates the entire book including hedges held against other markets, which inflates apparent directional exposure. The 'top 5 participants' grouping conceals whether participant rankings persist across multiple expiries or are a one-day artefact.",
+    "rebuttal_data_needed": "Delta-decomposed daily exposure across the prior 60 expiries showing whether respondent's directional component was unusual relative to its own historical baseline."
+  }
+
+OUTPUT FORMAT:
+
+Return ONLY a JSON object of the form:
+  { "weaknesses": [ FactualWeakness, FactualWeakness, ... ] }
+
+No prose, no code fences.

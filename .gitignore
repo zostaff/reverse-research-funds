@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual envs
+.venv/
+venv/
+env/
+.python-version
+
+# Tooling
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# uv
+uv.lock
+
+# Secrets / local
+.env
+.env.local
+
+# Data: raw downloads should not be committed
+data/raw/
+data/processed/
+!data/README.md
+!data/sources.md
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,47 @@
+# Template for a new reverse-quant case.
+#
+# Copy this directory: `reverse-quant new-case <slug>` (or `cp -r _template my_slug`).
+# Then fill in the fields below. Paths are relative to the project root.
+
+slug: REPLACE_ME
+title: "Short human-readable title for the case"
+subject: "Name of the fund / firm under investigation"
+regulator: null          # e.g. "SEBI", "SEC", "FCA"; null if none
+date: null               # YYYY-MM-DD of the central document, or null
+
+# ----- documents -----------------------------------------------------------
+# Every document in `documents` becomes part of the cached corpus. Roles are free-form
+# strings; the loader picks them up by role. Conventional roles:
+#   primary           — the document under investigation (e.g. SEBI order)
+#   secondary         — supporting public document (e.g. fund's response)
+#   old_version       — temporal_diff input #1
+#   new_version       — temporal_diff input #2
+#   source_a/b/c      — triangulation inputs
+documents: []
+#   - role: primary
+#     path: data/raw/your_case/document.pdf
+#     url: https://...
+#     description: "Short description shown to the model as the document title"
+
+# ----- hypothesis ----------------------------------------------------------
+# The single sentence that techniques like `hostile_review` will attack.
+# Keep it specific. "Fund X manipulated the market" is too vague;
+# "Fund X ran a leveraged short straddle hedged in the cash basket" is testable.
+hypothesis: ""
+
+# ----- which techniques to run -------------------------------------------
+# The case-runner notebook will execute these in order.
+techniques:
+  - document_map
+  - hostile_review
+  - adversarial_interrogation
+
+# ----- per-technique arguments -------------------------------------------
+# Optional. Only used when the technique needs more than the hypothesis.
+adversarial_args:
+  document_role: regulator
+  adversary_role: respondent defense team
+  n_weaknesses: 7
+
+# Free-form analyst notes. Not consumed by code.
+notes: ""
