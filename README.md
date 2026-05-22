@@ -99,6 +99,70 @@ estimate before you spend, and `CachedCorpus.cost_report()` shows the breakdown 
 - **EDGAR coverage is partial for Form ADV.** Brochure annual amendments live on IAPD,
   not EDGAR — see notebook 02 for the workaround.
 
+## Monitoring (continuous-watch layer)
+
+The techniques are one-shot — you point them at a corpus, you get an answer.
+The `monitors/`, `pipelines/`, `alerts/`, `storage/` packages turn that into a
+continuous loop: poll public sources, triage cheaply, enrich expensively only
+when warranted, and emit analyzed alerts with full provenance.
+
+```
+EdgarMonitor.poll()        ← reference impl; live SEC, no Anthropic
+   ↓
+Deduplicator               ← SQLite-backed; never re-analyze the same event
+   ↓
+triage_event()             ← cheap Haiku call: significant vs noise
+   ↓ (only significant)
+enrich_event()             ← ensemble hostile_review × N, verify quotes
+   ↓
+AlertPayload → channels    ← stdout / file (working); slack / email (stubs)
+```
+
+**Anti-hallucination contract.** Every claim that reaches an alert has been:
+
+  1. produced by ≥ ⌈N/2⌉+1 of the N ensemble runs (consensus), AND
+  2. verified by substring-match against the source document
+     (case- and whitespace-insensitive).
+
+Claims that fail either gate are kept in the DB with
+`verification_status="failed"` but excluded from the outgoing payload.
+[`notebooks/04_monitoring_demo.ipynb`](notebooks/04_monitoring_demo.ipynb)
+deliberately injects a fabricated quote to demonstrate the rejection.
+
+**Other monitors (USPTO / PACER / regulator-press / GitHub)** are clean stubs
+with `NotImplementedError` and a docstring naming the canonical API + free
+alternatives. Implement them by following the pattern of `edgar_monitor.py`.
+
+**Slack / email alert channels** are stubs by design — this commit is
+architecture, not deployment. The `AlertChannel` protocol is one method
+(`async send`), so wiring up a real provider is local.
+
+**Run it:**
+
+```bash
+python scripts/seed_database.py
+python scripts/run_monitor.py --config config.yaml --once     # one cycle
+python scripts/run_monitor.py --config config.yaml --forever  # daemon
+```
+
+**Cost projection:**
+
+```python
+from reverse_quant.cost_calculator import estimate_monitoring_cost
+estimate_monitoring_cost(events_per_day=200, enrichment_fraction=0.05, ensemble_size=3)
+# → daily/monthly USD breakdown for triage + enrichment
+```
+
+**Production migration path** (not implemented; documented):
+  - SQLite → Postgres (replace one URL in `engine_from_url`)
+  - In-process polling → k8s CronJob or APScheduler-on-systemd
+  - stdout alerts → Slack / email / webhook channels (impl behind the
+    `AlertChannel` protocol)
+  - Per-CIK high-watermark cursor (instead of re-fetching the historical tail)
+
+"Real-time" framing throughout is **near-real-time, poll-based, rate-limited
+by source APIs** — do not market it otherwise.
+
 ## Use without an API key — via MCP
 
 If you don't want to spend Anthropic API credits, this repo ships a

@@ -1,0 +1,35 @@
+# Initial list of tracked entities. Each entry is a TrackedEntity (see registry.py).
+#
+# CIKs from EDGAR. Add additional CIKs for subsidiaries / affiliates if EDGAR
+# splits the entity. Re-export from this YAML — do NOT hardcode CIKs in code.
+#
+# Entries below are chosen for *demonstration*: they file frequently and the
+# filings are public. Add or remove freely.
+
+- id: berkshire_hathaway
+  name: "Berkshire Hathaway"
+  legal_name: "Berkshire Hathaway Inc."
+  cik: "0001067983"
+  email_domains: ["berkshirehathaway.com"]
+  notes: "Quarterly 13F filer; demo target — stable, well-understood positions."
+
+- id: citadel_advisors
+  name: "Citadel Advisors"
+  legal_name: "Citadel Advisors LLC"
+  cik: "0001423053"
+  email_domains: ["citadel.com", "citadelsecurities.com"]
+  notes: "Multi-strategy / market-making."
+
+- id: two_sigma
+  name: "Two Sigma Investments"
+  legal_name: "Two Sigma Investments, LP"
+  cik: "0001179392"
+  email_domains: ["twosigma.com"]
+  notes: "Quantitative investment manager."
+
+- id: renaissance_technologies
+  name: "Renaissance Technologies"
+  legal_name: "Renaissance Technologies LLC"
+  cik: "0001037389"
+  email_domains: ["rentec.com"]
+  notes: "Quantitative — Medallion + RIEF/RIDA externally available funds."

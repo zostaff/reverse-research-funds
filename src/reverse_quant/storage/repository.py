@@ -1,0 +1,231 @@
+"""Data-access layer. The only module that touches SQLAlchemy ORM session calls.
+
+The repository takes the Pydantic models from the monitoring layer and persists
+them with provenance-preserving JSON columns. To migrate to Postgres later,
+replace `engine_from_url` and reuse this entire module unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Engine, create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from reverse_quant.storage.models import Alert, Base, Enrichment, Event, Triage
+
+
+def engine_from_url(url: str = "sqlite:///reverse_quant.db", *, echo: bool = False) -> Engine:
+    """Build an SQLAlchemy engine. SQLite by default; Postgres in production."""
+    engine = create_engine(url, echo=echo, future=True)
+    Base.metadata.create_all(engine)
+    return engine
+
+
+class EventRepository:
+    """All DB writes/reads for the monitoring pipeline."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._sessionmaker = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def _session(self) -> Session:
+        return self._sessionmaker()
+
+    # ----- events ----------------------------------------------------------
+
+    def event_exists(self, event_id: str) -> bool:
+        with self._session() as s:
+            return s.get(Event, event_id) is not None
+
+    def save_event(self, event: Any) -> None:
+        """Persist a MonitorEvent (duck-typed to avoid an import cycle)."""
+        row = Event(
+            id=event.event_id,
+            source=event.source,
+            source_url=event.source_url,
+            source_document_hash=event.source_document_hash,
+            fetch_timestamp=event.fetch_timestamp,
+            raw_content=event.raw_content,
+            entity_ids_json=json.dumps(list(event.entity_ids)),
+            event_type=event.event_type,
+            metadata_json=json.dumps(dict(event.metadata)),
+        )
+        with self._session() as s:
+            s.merge(row)
+            s.commit()
+
+    def get_event(self, event_id: str) -> Event | None:
+        with self._session() as s:
+            return s.get(Event, event_id)
+
+    def list_events(self, *, limit: int = 100) -> list[Event]:
+        with self._session() as s:
+            return list(s.scalars(select(Event).order_by(Event.fetch_timestamp.desc()).limit(limit)))
+
+    # ----- triage ----------------------------------------------------------
+
+    def save_triage(self, triage: Any) -> None:
+        row = Triage(
+            event_id=triage.event_id,
+            is_significant=triage.is_significant,
+            significance_score=triage.significance_score,
+            triage_model=triage.triage_model,
+            triage_timestamp=triage.triage_timestamp,
+            reasoning=triage.reasoning,
+            suggested_enrichment=triage.suggested_enrichment,
+        )
+        with self._session() as s:
+            s.merge(row)
+            s.commit()
+
+    def get_triage(self, event_id: str) -> Triage | None:
+        with self._session() as s:
+            return s.get(Triage, event_id)
+
+    # ----- enrichment ------------------------------------------------------
+
+    def save_enrichment(self, enrichment: Any) -> None:
+        def _dump(obj: Any) -> str | None:
+            if obj is None:
+                return None
+            if hasattr(obj, "model_dump_json"):
+                return str(obj.model_dump_json())
+            return json.dumps(obj)
+
+        row = Enrichment(
+            event_id=enrichment.event_id,
+            enrichment_model=enrichment.enrichment_model,
+            enrichment_timestamp=enrichment.enrichment_timestamp,
+            enrichment_cost_usd=enrichment.enrichment_cost_usd,
+            ensemble_runs=enrichment.ensemble_runs,
+            ensemble_agreement=enrichment.ensemble_agreement,
+            document_map_json=_dump(enrichment.document_map),
+            hostile_review_json=_dump(enrichment.hostile_review),
+            triangulation_results_json=json.dumps(
+                [t.model_dump(mode="json") for t in enrichment.triangulation_results]
+            ),
+            evidence_trails_json=json.dumps(
+                [e.model_dump(mode="json") for e in enrichment.evidence_trails]
+            ),
+            confidence_json=enrichment.confidence.model_dump_json(),
+        )
+        with self._session() as s:
+            s.merge(row)
+            s.commit()
+
+    def get_enrichment(self, event_id: str) -> Enrichment | None:
+        with self._session() as s:
+            return s.get(Enrichment, event_id)
+
+    # ----- alerts ----------------------------------------------------------
+
+    def save_alert(
+        self,
+        *,
+        alert_id: str,
+        event_id: str,
+        channel: str,
+        sent_timestamp: datetime,
+        delivery_status: str,
+        payload_json: str,
+    ) -> None:
+        row = Alert(
+            id=alert_id,
+            event_id=event_id,
+            channel=channel,
+            sent_timestamp=sent_timestamp,
+            delivery_status=delivery_status,
+            payload_json=payload_json,
+        )
+        with self._session() as s:
+            s.merge(row)
+            s.commit()
+
+    def get_alert(self, alert_id: str) -> Alert | None:
+        with self._session() as s:
+            return s.get(Alert, alert_id)
+
+    def alerts_for_event(self, event_id: str) -> list[Alert]:
+        with self._session() as s:
+            return list(
+                s.scalars(select(Alert).where(Alert.event_id == event_id))
+            )
+
+    # ----- full provenance lookup -----------------------------------------
+
+    def trace_alert(self, alert_id: str) -> dict[str, Any]:
+        """Walk Alert → Enrichment → Triage → Event. Returns a dict that contains
+        the full provenance chain for a single alert. Used by the notebook to
+        demonstrate "given an alert, retrieve the original document hash and
+        verbatim quote".
+        """
+        with self._session() as s:
+            alert = s.get(Alert, alert_id)
+            if alert is None:
+                raise KeyError(f"alert {alert_id!r} not found")
+            event = s.get(Event, alert.event_id)
+            triage = s.get(Triage, alert.event_id)
+            enrichment = s.get(Enrichment, alert.event_id)
+            return {
+                "alert": {
+                    "id": alert.id,
+                    "channel": alert.channel,
+                    "sent_timestamp": alert.sent_timestamp.isoformat(),
+                    "delivery_status": alert.delivery_status,
+                    "payload": json.loads(alert.payload_json),
+                },
+                "event": _event_to_dict(event) if event else None,
+                "triage": _triage_to_dict(triage) if triage else None,
+                "enrichment": _enrichment_to_dict(enrichment) if enrichment else None,
+            }
+
+
+def _event_to_dict(e: Event) -> dict[str, Any]:
+    return {
+        "id": e.id,
+        "source": e.source,
+        "source_url": e.source_url,
+        "source_document_hash": e.source_document_hash,
+        "fetch_timestamp": e.fetch_timestamp.isoformat(),
+        "event_type": e.event_type,
+        "entity_ids": json.loads(e.entity_ids_json),
+        "metadata": json.loads(e.metadata_json),
+    }
+
+
+def _triage_to_dict(t: Triage) -> dict[str, Any]:
+    return {
+        "is_significant": t.is_significant,
+        "significance_score": t.significance_score,
+        "triage_model": t.triage_model,
+        "triage_timestamp": t.triage_timestamp.isoformat(),
+        "reasoning": t.reasoning,
+        "suggested_enrichment": t.suggested_enrichment,
+    }
+
+
+def _enrichment_to_dict(e: Enrichment) -> dict[str, Any]:
+    return {
+        "enrichment_model": e.enrichment_model,
+        "enrichment_timestamp": e.enrichment_timestamp.isoformat(),
+        "enrichment_cost_usd": e.enrichment_cost_usd,
+        "ensemble_runs": e.ensemble_runs,
+        "ensemble_agreement": e.ensemble_agreement,
+        "evidence_trails": json.loads(e.evidence_trails_json),
+        "confidence": json.loads(e.confidence_json),
+        "document_map": json.loads(e.document_map_json) if e.document_map_json else None,
+        "hostile_review": json.loads(e.hostile_review_json) if e.hostile_review_json else None,
+    }
+
+
+def upsert_many(repo: EventRepository, events: Iterable[Any]) -> int:
+    n = 0
+    for ev in events:
+        if not repo.event_exists(ev.event_id):
+            repo.save_event(ev)
+            n += 1
+    return n

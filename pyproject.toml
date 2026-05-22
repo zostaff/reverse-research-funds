@@ -23,6 +23,9 @@ dependencies = [
     "tenacity>=8.2",
     "mcp>=1.2",
     "pyyaml>=6.0",
+    "sqlalchemy>=2.0",
+    "apscheduler>=3.10",
+    "feedparser>=6.0",
 ]
 
 [project.scripts]
@@ -73,7 +76,7 @@ disallow_untyped_defs = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["bs4.*", "lxml.*", "pandas", "pandas.*"]
+module = ["bs4.*", "lxml.*", "pandas", "pandas.*", "feedparser", "apscheduler.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

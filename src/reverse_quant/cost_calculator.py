@@ -1,4 +1,8 @@
-"""Cost estimator: how much will N queries against this corpus cost?"""
+"""Cost estimator: how much will N queries against this corpus cost?
+
+Also covers monitoring-pipeline cost projections
+(see `estimate_monitoring_cost`).
+"""
 
 from __future__ import annotations
 
@@ -95,4 +99,66 @@ def estimate_corpus_cost(
         "no_cache_baseline_usd": no_cache_baseline,
         "savings_vs_no_cache_usd": no_cache_baseline - total,
         "savings_percentage": savings_pct,
+    }
+
+
+# ---------- monitoring-pipeline projections -------------------------------
+
+# Triage uses Haiku-class; rough averages tuned to current model pricing.
+_TRIAGE_INPUT_TOKENS = 1500
+_TRIAGE_OUTPUT_TOKENS = 200
+_ENRICHMENT_INPUT_TOKENS = 4000          # per ensemble run
+_ENRICHMENT_OUTPUT_TOKENS = 800          # per ensemble run
+
+
+def estimate_monitoring_cost(
+    *,
+    events_per_day: int,
+    enrichment_fraction: float = 0.05,
+    ensemble_size: int = 3,
+    config: Config | None = None,
+) -> dict[str, Any]:
+    """Project daily / monthly monitoring spend.
+
+    events_per_day: number of MonitorEvents the layer is expected to produce.
+    enrichment_fraction: fraction of events that survive triage (0..1).
+    ensemble_size: how many independent enrichment runs per significant event.
+    """
+    cfg = config or get_config()
+    if not 0.0 <= enrichment_fraction <= 1.0:
+        raise ValueError("enrichment_fraction must be in [0, 1]")
+
+    # Triage cost: every event, cheap model.
+    triage_in = events_per_day * _TRIAGE_INPUT_TOKENS
+    triage_out = events_per_day * _TRIAGE_OUTPUT_TOKENS
+    # Approximate Haiku pricing as ~20% of Opus for input, ~20% for output.
+    haiku_in_rate = cfg.price_input_per_mtok * 0.2
+    haiku_out_rate = cfg.price_output_per_mtok * 0.2
+    triage_cost = (
+        triage_in * haiku_in_rate / 1_000_000
+        + triage_out * haiku_out_rate / 1_000_000
+    )
+
+    # Enrichment cost: only on the enriched subset, ensemble_size runs each.
+    enriched_events = events_per_day * enrichment_fraction
+    enrichment_in = enriched_events * ensemble_size * _ENRICHMENT_INPUT_TOKENS
+    enrichment_out = enriched_events * ensemble_size * _ENRICHMENT_OUTPUT_TOKENS
+    enrichment_cost = (
+        enrichment_in * cfg.price_input_per_mtok / 1_000_000
+        + enrichment_out * cfg.price_output_per_mtok / 1_000_000
+    )
+
+    daily = triage_cost + enrichment_cost
+    return {
+        "events_per_day": events_per_day,
+        "enrichment_fraction": enrichment_fraction,
+        "ensemble_size": ensemble_size,
+        "triage_cost_per_day_usd": triage_cost,
+        "triage_cost_per_event_usd": triage_cost / max(events_per_day, 1),
+        "enrichment_cost_per_day_usd": enrichment_cost,
+        "enrichment_cost_per_event_usd": enrichment_cost / max(enriched_events, 1)
+        if enriched_events > 0
+        else 0.0,
+        "total_cost_per_day_usd": daily,
+        "total_cost_per_month_usd": daily * 30,
     }
