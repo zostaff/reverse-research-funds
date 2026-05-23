@@ -1,42 +1,126 @@
-"""Stub: regulator press-release monitor (SEC / SEBI / FCA / ESMA / BaFin).
+"""Regulator press-release RSS monitor (SEC / SEBI / FCA / ESMA / BaFin).
 
-Most regulators publish a press-release RSS feed. Implementation pattern:
-
-  - SEC:   https://www.sec.gov/news/pressreleases.rss
-  - SEBI:  https://www.sebi.gov.in/sebirss.xml  (and per-section variants)
-  - FCA:   https://www.fca.org.uk/news/rss.xml
-  - ESMA:  https://www.esma.europa.eu/news-events/news/rss.xml
-  - BaFin: https://www.bafin.de/SiteGlobals/Functions/RSSNewsfeed/EN/RSSNewsfeed.xml
-
-For each entry:
-  - Title + description usually mention named parties; entity match against
-    `tracked_entities.legal_name` and aliases.
-  - Hash the description for source_document_hash.
-  - Emit MonitorEvent with event_type='press_release_<regulator>'.
-
-`feedparser` (already in deps) handles the dialect differences across these feeds.
-
-NOTE: press releases are themselves not the regulatory action — they typically
-LINK to the order/notice PDF. The downstream enrichment pipeline should follow
-the link and re-cache the PDF for hostile_review / triangulation.
+`feedparser` handles RSS dialect differences. We filter entries whose title or
+description mentions any tracked-entity alias. Press releases typically link
+to the actual order PDF — that link is captured in metadata['linked_url'] for
+downstream enrichment to fetch.
 """
 
 from __future__ import annotations
 
-from reverse_quant.monitors.base import MonitorEvent
+import asyncio
+from typing import TYPE_CHECKING
+
+import feedparser
+import httpx
+import structlog
+
+from reverse_quant.monitors.base import MonitorEvent, make_event_id
+from reverse_quant.provenance import sha256_hex, utc_now
+
+if TYPE_CHECKING:
+    from reverse_quant.storage.repository import EventRepository
+
+log = structlog.get_logger(__name__)
+
+DEFAULT_FEEDS: dict[str, str] = {
+    "sec":   "https://www.sec.gov/news/pressreleases.rss",
+    "sebi":  "https://www.sebi.gov.in/sebirss.xml",
+    "fca":   "https://www.fca.org.uk/news/rss.xml",
+    "esma":  "https://www.esma.europa.eu/news-events/news/rss.xml",
+    "bafin": "https://www.bafin.de/SiteGlobals/Functions/RSSNewsfeed/EN/RSSNewsfeed.xml",
+}
 
 
 class RegulatorPressMonitor:
     source_name: str = "regulator_press"
     poll_interval_seconds: int = 3600
 
-    def __init__(self, tracked_entity_aliases: list[str]) -> None:
-        self.tracked_entity_aliases = tracked_entity_aliases
+    def __init__(
+        self,
+        tracked_entity_aliases: list[str],
+        *,
+        feeds: dict[str, str] | None = None,
+        request_interval_seconds: float = 1.0,
+        client: httpx.AsyncClient | None = None,
+        repository: EventRepository | None = None,
+    ) -> None:
+        if not tracked_entity_aliases:
+            raise ValueError("tracked_entity_aliases is required")
+        self.aliases = [a.lower() for a in tracked_entity_aliases]
+        self.feeds = dict(feeds) if feeds is not None else dict(DEFAULT_FEEDS)
+        self.request_interval_seconds = request_interval_seconds
+        self._client = client
+        self._owns_client = client is None
+        self.repository = repository
 
     async def poll(self) -> list[MonitorEvent]:
-        raise NotImplementedError(
-            "RegulatorPressMonitor is a stub. Feed URLs in module docstring."
+        events: list[MonitorEvent] = []
+        client = self._client or httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0),
+            headers={"User-Agent": "reverse-quant press-monitor"},
         )
+        try:
+            for label, url in self.feeds.items():
+                try:
+                    events.extend(await self._poll_feed(client, label, url))
+                except Exception as exc:
+                    log.warning(
+                        "press.poll.error", regulator=label, url=url, error=str(exc)
+                    )
+                await asyncio.sleep(self.request_interval_seconds)
+        finally:
+            if self._owns_client:
+                await client.aclose()
+        return events
 
     async def fetch_full_content(self, event_id: str) -> str:
-        raise NotImplementedError("RegulatorPressMonitor is a stub.")
+        raise NotImplementedError(
+            "RegulatorPressMonitor stores the press-release entry directly; "
+            "follow metadata['linked_url'] to fetch the underlying PDF."
+        )
+
+    async def _poll_feed(
+        self, client: httpx.AsyncClient, label: str, url: str
+    ) -> list[MonitorEvent]:
+        resp = await client.get(url)
+        if resp.status_code != 200:
+            log.warning(
+                "press.fetch_failed",
+                regulator=label,
+                status=resp.status_code,
+            )
+            return []
+        feed = feedparser.parse(resp.content)
+        events: list[MonitorEvent] = []
+        for entry in feed.entries:
+            title = (getattr(entry, "title", "") or "").lower()
+            summary = (getattr(entry, "summary", "") or "").lower()
+            haystack = title + "\n" + summary
+            matched = [a for a in self.aliases if a in haystack]
+            if not matched:
+                continue
+            link = getattr(entry, "link", url)
+            raw = (
+                f"title: {getattr(entry, 'title', '')}\n"
+                f"published: {getattr(entry, 'published', '')}\n"
+                f"summary: {getattr(entry, 'summary', '')}\n"
+                f"link: {link}\n"
+            )
+            events.append(MonitorEvent(
+                event_id=make_event_id("regulator_press", link, extra=label),
+                source="regulator_press",
+                source_url=link,
+                source_document_hash=sha256_hex(raw),
+                fetch_timestamp=utc_now(),
+                raw_content=raw,
+                entity_ids=matched,
+                event_type=f"press_release_{label}",
+                metadata={
+                    "regulator": label,
+                    "title": getattr(entry, "title", ""),
+                    "published": getattr(entry, "published", ""),
+                    "linked_url": link,
+                },
+            ))
+        return events

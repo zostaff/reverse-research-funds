@@ -37,6 +37,8 @@ DEFAULT_ALLOWED_HOSTS: frozenset[str] = frozenset({
     "www.bafin.de",
     "www.uspto.gov",
     "developer.uspto.gov",
+    "assignment.uspto.gov",
+    "assignment-api.uspto.gov",
     "patentsview.org",
     "www.courtlistener.com",
     "api.github.com",

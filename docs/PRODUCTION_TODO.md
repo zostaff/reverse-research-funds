@@ -47,16 +47,14 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 ## What is stubbed (must implement before "real" production)
 
-### Monitors (P0 if you actually want continuous coverage)
+### Monitors — implementations (Phase C)
 
-| Module | What's missing | Effort | Pointers |
-|---|---|---|---|
-| `monitors/uspto_monitor.py` | Whole impl | M (2-3 days) | USPTO assignment-search API + PatentsView. See docstring. |
-| `monitors/pacer_monitor.py` | Whole impl | L (1-2 weeks, billing complexity) | PACER (paid, per-page) or free CourtListener mirror. **Cost-discipline is critical.** |
-| `monitors/regulator_press_monitor.py` | Whole impl | M | RSS feeds for SEC/SEBI/FCA/ESMA/BaFin via `feedparser`. |
-| `monitors/github_monitor.py` | Whole impl | M | GitHub REST/GraphQL search by `author-email:@domain`. Needs PAT for rate-limit headroom. |
-
-Each stub already has the canonical API URL and free alternatives in its docstring.
+| Module | Status | Notes |
+|---|---|---|
+| `monitors/uspto_monitor.py` | ✅ **DONE (C)** | USPTO Assignment Search API; 1-req/sec throttled; events of type `patent_assignment`. |
+| `monitors/regulator_press_monitor.py` | ✅ **DONE (C)** | RSS aggregator across SEC/SEBI/FCA/ESMA/BaFin via `feedparser`; alias-matched on title+summary. |
+| `monitors/github_monitor.py` | ✅ **DONE (C)** | GitHub REST commit search via `author-email:@domain`; PAT optional but recommended for 5000/hr rate. |
+| `monitors/pacer_monitor.py` | STUB (intentional) | PACER is paid per-page. Free alternative documented in docstring (CourtListener). Implement only if you actually need court-docket coverage. |
 
 ### Alert channels — implementations (Phase B)
 

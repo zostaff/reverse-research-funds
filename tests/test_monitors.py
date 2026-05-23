@@ -5,13 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from reverse_quant.monitors import (
-    EdgarMonitor,
-    GithubMonitor,
-    PacerMonitor,
-    RegulatorPressMonitor,
-    UsptoMonitor,
-)
+from reverse_quant.monitors import EdgarMonitor, PacerMonitor
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 
 ATOM_FIXTURE = """<?xml version="1.0" encoding="UTF-8"?>
@@ -84,17 +78,10 @@ def test_make_event_id_is_deterministic():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "monitor",
-    [
-        UsptoMonitor(tracked_assignee_names=["X"]),
-        PacerMonitor(tracked_party_names=["X"]),
-        RegulatorPressMonitor(tracked_entity_aliases=["X"]),
-        GithubMonitor(tracked_email_domains=["x.com"]),
-    ],
-)
-async def test_stubs_raise_not_implemented(monitor):
+async def test_pacer_stub_raises():
+    """PACER stays a stub (paid, per-page billing)."""
+    mon = PacerMonitor(tracked_party_names=["X"])
     with pytest.raises(NotImplementedError):
-        await monitor.poll()
+        await mon.poll()
     with pytest.raises(NotImplementedError):
-        await monitor.fetch_full_content("any")
+        await mon.fetch_full_content("any")
