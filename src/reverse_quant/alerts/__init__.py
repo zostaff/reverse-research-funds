@@ -5,6 +5,7 @@ from reverse_quant.alerts.email_channel import EmailChannel
 from reverse_quant.alerts.file_channel import FileChannel
 from reverse_quant.alerts.slack_channel import SlackChannel
 from reverse_quant.alerts.stdout_channel import StdoutChannel
+from reverse_quant.alerts.webhook_channel import WebhookChannel
 
 __all__ = [
     "AlertChannel",
@@ -13,5 +14,6 @@ __all__ = [
     "FileChannel",
     "SlackChannel",
     "StdoutChannel",
+    "WebhookChannel",
     "payload_from_enrichment",
 ]

@@ -8,9 +8,7 @@ import pytest
 
 from reverse_quant.alerts import (
     AlertPayload,
-    EmailChannel,
     FileChannel,
-    SlackChannel,
     StdoutChannel,
     payload_from_enrichment,
 )
@@ -136,17 +134,6 @@ def test_payload_action_suggestions_for_known_types():
     # 13F → has at least one suggested action
     assert payload.suggested_actions
     assert len(payload.suggested_actions) <= 3
-
-
-@pytest.mark.asyncio
-async def test_slack_and_email_stubs_raise():
-    ev = _event()
-    enr = _enrichment(hash_=ev.source_document_hash)
-    payload = payload_from_enrichment(enr, ev)
-    with pytest.raises(NotImplementedError):
-        await SlackChannel().send(payload, enr)
-    with pytest.raises(NotImplementedError):
-        await EmailChannel(sender="x@y.z", recipients=["a@b.c"]).send(payload, enr)
 
 
 def test_alert_payload_validation():

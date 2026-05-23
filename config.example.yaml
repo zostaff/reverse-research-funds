@@ -33,11 +33,20 @@ alerts:
   - type: stdout
   - type: file
     path: data/alerts.jsonl
-  # Slack / email are stubs in this commit. When implemented, the config
-  # entries will look like:
+  # Slack incoming webhook (https://api.slack.com/messaging/webhooks).
+  # Use $VAR_NAME to read from environment — never commit raw URLs.
   # - type: slack
-  #   webhook_url: https://hooks.slack.com/services/...
+  #   webhook_url: $SLACK_WEBHOOK_URL
+  #   channel: "#monitoring"
+  # Email via Sendgrid / Postmark (SMTP is intentionally not supported).
   # - type: email
+  #   provider: sendgrid           # or postmark
   #   sender: alerts@yourdomain.tld
   #   recipients: ["oncall@yourdomain.tld"]
-  #   provider: ses   # or sendgrid / postmark
+  #   api_key: $SENDGRID_API_KEY
+  # Generic outbound HTTP — PagerDuty / OpsGenie / Discord / custom router.
+  # - type: webhook
+  #   url: https://events.pagerduty.com/v2/enqueue
+  #   bearer_token: $PD_INTEGRATION_KEY
+  #   headers:
+  #     X-Tenant: "primary"

@@ -58,13 +58,13 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 Each stub already has the canonical API URL and free alternatives in its docstring.
 
-### Alert channels (P0 for any real notification UX)
+### Alert channels — implementations (Phase B)
 
-| Module | What's missing | Effort | Pointers |
-|---|---|---|---|
-| `alerts/slack_channel.py` | Whole impl | S (1 day) | Webhook URL POST is simplest; `chat.postMessage` for interactivity. |
-| `alerts/email_channel.py` | Whole impl | S (1 day) | SES / Sendgrid / Postmark — **do not use SMTP directly**. |
-| Webhook channel (generic) | Doesn't exist | S | Generic POST-to-URL channel for arbitrary downstream consumers. |
+| Module | Status | Notes |
+|---|---|---|
+| `alerts/slack_channel.py` | ✅ **DONE (B)** | Incoming-webhook POST with Block Kit body. Refuses non-`hooks.slack.com` URLs. |
+| `alerts/email_channel.py` | ✅ **DONE (B)** | Sendgrid + Postmark APIs (no raw SMTP). `provider="custom"` + `send_fn=...` hook for SES. HTML renderer escapes input and refuses non-http(s) hrefs (XSS hardening). |
+| `alerts/webhook_channel.py` | ✅ **DONE (B)** | Generic outbound POST with optional bearer + extra headers (PagerDuty / OpsGenie / Discord / internal). |
 
 ### Hardening (P1 — works but will break under load)
 

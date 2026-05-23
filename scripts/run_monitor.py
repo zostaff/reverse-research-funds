@@ -37,7 +37,13 @@ from typing import Any
 import yaml
 from rich.console import Console
 
-from reverse_quant.alerts import FileChannel, StdoutChannel
+from reverse_quant.alerts import (
+    EmailChannel,
+    FileChannel,
+    SlackChannel,
+    StdoutChannel,
+    WebhookChannel,
+)
 from reverse_quant.client import AnthropicClient
 from reverse_quant.monitors import EdgarMonitor
 from reverse_quant.pipelines.orchestrator import MonitoringOrchestrator
@@ -79,9 +85,27 @@ def _build_alert_channels(config: dict[str, Any]) -> list:
             channels.append(StdoutChannel())
         elif kind == "file":
             channels.append(FileChannel(entry["path"]))
+        elif kind == "slack":
+            channels.append(SlackChannel(
+                webhook_url=os.path.expandvars(entry["webhook_url"]),
+                channel=entry.get("channel"),
+            ))
+        elif kind == "email":
+            channels.append(EmailChannel(
+                sender=entry["sender"],
+                recipients=list(entry["recipients"]),
+                provider=entry.get("provider", "sendgrid"),
+                api_key=os.path.expandvars(entry["api_key"]) if "api_key" in entry else None,
+            ))
+        elif kind == "webhook":
+            channels.append(WebhookChannel(
+                url=os.path.expandvars(entry["url"]),
+                bearer_token=os.path.expandvars(entry["bearer_token"]) if "bearer_token" in entry else None,
+                extra_headers=entry.get("headers"),
+            ))
         else:
             console.print(
-                f"[yellow]WARN[/yellow] alert type {kind!r} is a stub; skipping"
+                f"[yellow]WARN[/yellow] alert type {kind!r} is unknown; skipping"
             )
     return channels
 
