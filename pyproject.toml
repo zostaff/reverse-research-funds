@@ -26,6 +26,8 @@ dependencies = [
     "sqlalchemy>=2.0",
     "apscheduler>=3.10",
     "feedparser>=6.0",
+    "alembic>=1.13",
+    "prometheus-client>=0.20",
 ]
 
 [project.scripts]

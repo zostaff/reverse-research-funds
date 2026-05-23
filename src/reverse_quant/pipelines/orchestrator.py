@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import date
 
 import structlog
@@ -16,6 +17,7 @@ import structlog
 from reverse_quant.alerts.base import AlertChannel, payload_from_enrichment
 from reverse_quant.client import AnthropicClient
 from reverse_quant.monitors.base import Monitor
+from reverse_quant.observability import metrics as _m
 from reverse_quant.pipelines.deduplication import Deduplicator
 from reverse_quant.pipelines.enrichment import enrich_event
 from reverse_quant.pipelines.triage import triage_event
@@ -81,13 +83,16 @@ class MonitoringOrchestrator:
             "monitor_errors": 0,
         }
 
+        cycle_start = time.monotonic()
         all_events = []
         for mon in self.monitors:
             try:
                 events = await mon.poll()
                 all_events.extend(events)
+                _m.EVENTS_POLLED.labels(source=mon.source_name).inc(len(events))
             except Exception as exc:
                 stats["monitor_errors"] += 1
+                _m.MONITOR_ERRORS.labels(source=mon.source_name).inc()
                 log.warning("monitor.poll_failed", source=mon.source_name, error=str(exc))
         stats["polled"] = len(all_events)
 
@@ -95,17 +100,21 @@ class MonitoringOrchestrator:
         stats["new_after_dedup"] = len(new_events)
         for ev in new_events:
             self.repository.save_event(ev)
+            _m.NEW_EVENTS_AFTER_DEDUP.labels(source=ev.source).inc()
 
         for ev in new_events:
             triage = triage_event(ev, self.triage_client)
             self.repository.save_triage(triage)
             stats["triaged"] += 1
+            _m.TRIAGED_EVENTS.labels(source=ev.source).inc()
             if not triage.is_significant or triage.suggested_enrichment == "skip":
                 continue
             stats["significant"] += 1
+            _m.SIGNIFICANT_EVENTS.labels(source=ev.source).inc()
 
             if self._budget_exhausted():
                 stats["enrichment_skipped_over_budget"] += 1
+                _m.BUDGET_EXHAUSTED_SKIPS.labels(source=ev.source).inc()
                 log.info(
                     "orchestrator.budget_exhausted",
                     spent_today_usd=self._spend_today_usd,
@@ -121,6 +130,10 @@ class MonitoringOrchestrator:
             )
             self._check_budget_resets()
             self._spend_today_usd += float(enriched.enrichment_cost_usd)
+            _m.DAILY_SPEND.set(self._spend_today_usd)
+            _m.ENRICHMENT_COST.labels(source=ev.source).inc(float(enriched.enrichment_cost_usd))
+            path = "light" if triage.suggested_enrichment == "light" else "full"
+            _m.ENRICHED_EVENTS.labels(source=ev.source, path=path).inc()
             self.repository.save_enrichment(enriched)
             stats["enriched"] += 1
 
@@ -142,8 +155,12 @@ class MonitoringOrchestrator:
                 )
                 if delivered:
                     stats["alerts_sent"] += 1
+                    _m.ALERTS_SENT.labels(channel=chan.channel_name).inc()
                 else:
                     stats["alerts_failed"] += 1
+                    _m.ALERTS_FAILED.labels(channel=chan.channel_name).inc()
+
+        _m.CYCLE_DURATION.observe(time.monotonic() - cycle_start)
         return stats
 
     async def run_forever(self, *, base_sleep: float = 60.0, max_sleep: float = 900.0) -> None:

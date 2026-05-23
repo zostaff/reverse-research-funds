@@ -90,7 +90,7 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 | Item | Why |
 |---|---|
-| Prometheus / OpenTelemetry metrics on each pipeline stage | Right now we have structlog only. Production needs cycle duration histograms, per-stage success/failure counters, cost-per-cycle gauge. |
+| ✅ **Prometheus metrics on each pipeline stage** (D) | `observability/metrics.py` exposes 10 series — per-source counters (polled / new / triaged / significant / enriched / budget-skipped / monitor errors) + per-channel alert delivery + cycle duration histogram + daily-spend gauge. `metrics_handler()` returns the text-format snapshot for any HTTP framework. OTEL migration is local to that module. |
 | Alerting on **enrichment failures** (Claude API down, JSON parse failed) | Currently logged at WARN; no escalation. |
 | Per-CIK / per-entity dashboards | Trivial once metrics exist. |
 | ✅ **Cost-overrun circuit breaker** (A-2) | `MonitoringOrchestrator(daily_cost_cap_usd=...)`; tracked per UTC day; significant events still get triaged + persisted when budget is exhausted, only enrichment is skipped. |
@@ -99,7 +99,7 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 | Item | Why |
 |---|---|
-| Alembic setup (`alembic init`, env.py wired to `Base`) | `migrations/0001_initial.sql` exists as documentation; needs to become real Alembic ops before the first schema change. |
+| ✅ **Alembic setup** (D) | `alembic.ini`, `alembic/env.py`, `alembic/versions/0001_initial.py`. DB URL read from `$REVERSE_QUANT_DB_URL` so secrets stay out of `alembic.ini`. Postgres-ready: `alembic upgrade head` works against any SQLAlchemy URL. |
 | Per-source / per-entity index tuning | Current indexes are minimal (source, hash, type). Profile and add as needed for the queries we run. |
 
 ### Security / abuse hygiene (P2)
