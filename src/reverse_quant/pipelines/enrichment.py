@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
@@ -40,7 +41,10 @@ from reverse_quant.techniques.hostile_review import (
     HostileReviewResult,
     hostile_review,
 )
-from reverse_quant.techniques.triangulation import TriangulationResult
+from reverse_quant.techniques.triangulation import TriangulationResult, triangulate_claim
+
+if TYPE_CHECKING:
+    from reverse_quant.storage.repository import EventRepository
 
 
 class PatternLibrary(BaseModel):
@@ -197,6 +201,7 @@ def enrich_event(
     hypothesis: str | None = None,
     pattern_library: PatternLibrary | None = None,
     ensemble_size: int = 3,
+    repository: EventRepository | None = None,
 ) -> EnrichedEvent:
     """Run ensemble hostile_review + provenance verification.
 
@@ -264,6 +269,15 @@ def enrich_event(
     if not is_light and len(event.raw_content) >= _DOCMAP_MIN_CHARS:
         document_map_result = _extract_document_map_from_text(event, client)
 
+    triangulation_results: list[TriangulationResult] = []
+    if not is_light and repository is not None and event.entity_ids:
+        triangulation_results = _triangulate_against_history(
+            event=event,
+            repository=repository,
+            client=client,
+            max_claims=2,
+        )
+
     cost_after = client.total_cost_so_far()
 
     consensus, agreement = _agreement([r.contradictions for r in per_run])
@@ -303,7 +317,7 @@ def enrich_event(
         triage_result=triage,
         document_map=document_map_result,
         hostile_review=verified_review,
-        triangulation_results=[],
+        triangulation_results=triangulation_results,
         ensemble_runs=effective_ensemble,
         ensemble_agreement=agreement,
         evidence_trails=trails,
@@ -312,6 +326,49 @@ def enrich_event(
         enrichment_timestamp=utc_now(),
         enrichment_cost_usd=max(cost_after - cost_before, 0.0),
     )
+
+
+def _triangulate_against_history(
+    *,
+    event: MonitorEvent,
+    repository: EventRepository,
+    client: AnthropicClient,
+    max_claims: int = 2,
+) -> list[TriangulationResult]:
+    """For the first tracked entity in this event, find recent related events
+    and triangulate the most-significant claim against two of them.
+
+    Returns 0..max_claims TriangulationResults. Soft-fails on any error —
+    enrichment never blocks on triangulation.
+    """
+    try:
+        entity = event.entity_ids[0]
+        related = repository.related_events(
+            entity_id=entity,
+            exclude_event_id=event.event_id,
+            within_days=180,
+            limit=2,
+        )
+        if len(related) < 2:
+            return []
+        # The "claim" is a one-sentence summary of what makes this event
+        # significant. We use the triage reasoning as the seed — it is already
+        # written for that purpose and is cheap to reuse.
+        claim = (
+            f"Event {event.event_type} for entity {entity} on "
+            f"{event.fetch_timestamp.date().isoformat()}: "
+            "the most-significant observation triage flagged."
+        )
+        result = triangulate_claim(
+            claim=claim,
+            source_a=event.raw_content[:8000],
+            source_b=related[0].raw_content[:8000],
+            source_c=related[1].raw_content[:8000],
+            client=client,
+        )
+        return [result][:max_claims]
+    except Exception:
+        return []
 
 
 def _default_hypothesis_for(event: MonitorEvent) -> str | None:

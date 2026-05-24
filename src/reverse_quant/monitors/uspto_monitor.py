@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
 
+from reverse_quant.monitors._cursors import filter_by_cursor, parse_iso
 from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
@@ -108,10 +110,32 @@ class UsptoMonitor:
         except ValueError as exc:
             log.warning("uspto.parse_error", assignee=assignee, error=str(exc))
             return []
-        return _records_to_events(
+        events = _records_to_events(
             data.get("results", []) or data.get("response", {}).get("docs", []),
             assignee=assignee,
         )
+        cursor = (
+            self.repository.get_cursor(
+                source="uspto", entity_id=assignee, event_type="patent_assignment"
+            )
+            if self.repository is not None
+            else None
+        )
+        filtered, new_max = filter_by_cursor(
+            events, date_of=_uspto_event_date, cursor=cursor
+        )
+        if filtered and self.repository is not None and new_max is not None:
+            self.repository.upsert_cursor(
+                source="uspto",
+                entity_id=assignee,
+                event_type="patent_assignment",
+                last_seen_at=new_max,
+            )
+        return filtered
+
+
+def _uspto_event_date(event: MonitorEvent) -> datetime | None:
+    return parse_iso(event.metadata.get("execution_date"))
 
 
 def _records_to_events(records: list[dict[str, Any]], *, assignee: str) -> list[MonitorEvent]:

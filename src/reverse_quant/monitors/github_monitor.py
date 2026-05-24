@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
 
+from reverse_quant.monitors._cursors import filter_by_cursor, parse_iso
 from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
@@ -123,7 +125,25 @@ class GithubMonitor:
             data = resp.json()
         except ValueError:
             return []
-        return _commits_to_events(data.get("items", []), domain=domain)
+        events = _commits_to_events(data.get("items", []), domain=domain)
+        cursor = (
+            self.repository.get_cursor(source="github", entity_id=domain, event_type="commit")
+            if self.repository is not None
+            else None
+        )
+        filtered, new_max = filter_by_cursor(events, date_of=_github_event_date, cursor=cursor)
+        if filtered and self.repository is not None and new_max is not None:
+            self.repository.upsert_cursor(
+                source="github",
+                entity_id=domain,
+                event_type="commit",
+                last_seen_at=new_max,
+            )
+        return filtered
+
+
+def _github_event_date(event: MonitorEvent) -> datetime | None:
+    return parse_iso(event.metadata.get("author_date"))
 
 
 def _commits_to_events(commits: list[dict[str, Any]], *, domain: str) -> list[MonitorEvent]:

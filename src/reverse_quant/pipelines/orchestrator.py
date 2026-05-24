@@ -132,6 +132,7 @@ class MonitoringOrchestrator:
                 triage,
                 self.enrichment_client,
                 ensemble_size=self.ensemble_size,
+                repository=self.repository,
             )
             self._check_budget_resets()
             self._spend_today_usd += float(enriched.enrichment_cost_usd)

@@ -9,12 +9,14 @@ downstream enrichment to fetch.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import feedparser
 import httpx
 import structlog
 
+from reverse_quant.monitors._cursors import filter_by_cursor, parse_iso
 from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
@@ -127,4 +129,27 @@ class RegulatorPressMonitor:
                     "linked_url": link,
                 },
             ))
-        return events
+        cursor = (
+            self.repository.get_cursor(
+                source="regulator_press",
+                entity_id=label,
+                event_type=f"press_release_{label}",
+            )
+            if self.repository is not None
+            else None
+        )
+        filtered, new_max = filter_by_cursor(
+            events, date_of=_press_event_date, cursor=cursor
+        )
+        if filtered and self.repository is not None and new_max is not None:
+            self.repository.upsert_cursor(
+                source="regulator_press",
+                entity_id=label,
+                event_type=f"press_release_{label}",
+                last_seen_at=new_max,
+            )
+        return filtered
+
+
+def _press_event_date(event: MonitorEvent) -> datetime | None:
+    return parse_iso(event.metadata.get("published"))

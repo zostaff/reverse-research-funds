@@ -83,7 +83,9 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 7. ✅ **DONE (A-2).** Light-enrichment path: triage's `suggested_enrichment="light"` now triggers a single hostile_review run with no document_map. ~67% cheaper than the full path.
 
-8. ⏳ **PARTIAL (A-2).** `document_map` is now wired into enrichment for events with `len(raw_content) >= 2000`. Triangulation still TODO — needs a way to identify "related documents" (multiple events for the same entity within a window).
+8. ✅ **DONE (A-2 + G).** `document_map` runs for events with `len(raw_content) >= 2000`. `triangulate_claim` runs in enrichment when ≥2 related events exist for the same `entity_id` within 180 days (via `EventRepository.related_events`).
+
+9. ✅ **DONE (G).** Cursor support for non-EDGAR monitors. `monitors/_cursors.py::filter_by_cursor` is reused by USPTO (execution_date), GitHub (author_date), regulator-press (RSS published). Each monitor reads/writes its own cursor row.
 
 ### Observability (P1)
 

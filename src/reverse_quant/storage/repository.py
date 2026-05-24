@@ -149,6 +149,42 @@ class EventRepository:
         with self._session() as s:
             return list(s.scalars(select(Event).order_by(Event.fetch_timestamp.desc()).limit(limit)))
 
+    def related_events(
+        self,
+        *,
+        entity_id: str,
+        exclude_event_id: str | None = None,
+        within_days: int = 90,
+        limit: int = 5,
+    ) -> list[Event]:
+        """Find historically-related events for an entity.
+
+        Returns up to `limit` events from the last `within_days` whose
+        `entity_ids_json` references `entity_id`. The match is a JSON-substring
+        on the encoded list — adequate for SQLite, good enough for our scale.
+        For Postgres you'd switch to a proper `jsonb` query.
+
+        Used by enrichment to wire up the `triangulate_claim` technique against
+        a single entity's recent disclosure history.
+        """
+        from datetime import datetime as _dt
+        from datetime import timedelta
+
+        cutoff = _dt.now(UTC) - timedelta(days=within_days)
+        needle = f'"{entity_id}"'  # JSON-encoded list element
+        with self._session() as s:
+            stmt = (
+                select(Event)
+                .where(Event.entity_ids_json.contains(needle))
+                .where(Event.fetch_timestamp >= cutoff)
+                .order_by(Event.fetch_timestamp.desc())
+                .limit(limit + (1 if exclude_event_id else 0))
+            )
+            rows = list(s.scalars(stmt))
+            if exclude_event_id:
+                rows = [r for r in rows if r.id != exclude_event_id]
+            return rows[:limit]
+
     # ----- triage ----------------------------------------------------------
 
     def save_triage(self, triage: Any) -> None:
