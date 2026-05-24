@@ -1,14 +1,15 @@
-"""Prometheus metrics for the monitoring loop.
+"""Prometheus metrics + FastAPI ops surface for the monitoring loop.
 
 Importing this module registers the metric series; the orchestrator updates
-them in `run_once()`. Expose them via `prometheus_client.start_http_server`
-or an ASGI middleware (e.g. starlette + `make_asgi_app()`).
+them in `run_once()`. `create_app(repository)` builds the FastAPI app
+exposing `/health`, `/metrics`, `/events`, and `/alerts/{id}`.
 
 Migration to OpenTelemetry: replace the Counter/Histogram/Gauge instances
 with their OTEL equivalents — the orchestrator only sees the abstraction
 in `metrics.py`, so the swap is local.
 """
 
+from reverse_quant.observability.app import create_app
 from reverse_quant.observability.metrics import (
     ALERTS_FAILED,
     ALERTS_SENT,
@@ -18,6 +19,7 @@ from reverse_quant.observability.metrics import (
     ENRICHED_EVENTS,
     ENRICHMENT_COST,
     EVENTS_POLLED,
+    METRICS_CONTENT_TYPE,
     MONITOR_ERRORS,
     NEW_EVENTS_AFTER_DEDUP,
     SIGNIFICANT_EVENTS,
@@ -34,9 +36,11 @@ __all__ = [
     "ENRICHED_EVENTS",
     "ENRICHMENT_COST",
     "EVENTS_POLLED",
+    "METRICS_CONTENT_TYPE",
     "MONITOR_ERRORS",
     "NEW_EVENTS_AFTER_DEDUP",
     "SIGNIFICANT_EVENTS",
     "TRIAGED_EVENTS",
+    "create_app",
     "metrics_handler",
 ]

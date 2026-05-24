@@ -55,8 +55,20 @@ class DisallowedSourceURLError(ValueError):
 
 
 def engine_from_url(url: str = "sqlite:///reverse_quant.db", *, echo: bool = False) -> Engine:
-    """Build an SQLAlchemy engine. SQLite by default; Postgres in production."""
-    engine = create_engine(url, echo=echo, future=True)
+    """Build an SQLAlchemy engine. SQLite by default; Postgres in production.
+
+    For SQLite `:memory:` we use a StaticPool so the single underlying
+    connection (and therefore the schema) is shared across threads — without
+    this, the FastAPI TestClient (which runs the app in a worker thread) sees
+    an empty DB.
+    """
+    kwargs: dict[str, Any] = {"echo": echo, "future": True}
+    if url == "sqlite:///:memory:" or url == "sqlite://":
+        from sqlalchemy.pool import StaticPool
+
+        kwargs["poolclass"] = StaticPool
+        kwargs["connect_args"] = {"check_same_thread": False}
+    engine = create_engine(url, **kwargs)
     Base.metadata.create_all(engine)
     return engine
 

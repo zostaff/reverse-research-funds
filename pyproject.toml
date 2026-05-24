@@ -28,6 +28,8 @@ dependencies = [
     "feedparser>=6.0",
     "alembic>=1.13",
     "prometheus-client>=0.20",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
 ]
 
 [project.scripts]

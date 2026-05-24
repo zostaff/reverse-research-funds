@@ -110,7 +110,16 @@ def _build_alert_channels(config: dict[str, Any]) -> list:
     return channels
 
 
-async def _run(config_path: Path, once: bool) -> int:
+async def _run(
+    config_path: Path,
+    *,
+    once: bool,
+    forever: bool,
+    scheduler: bool,
+    serve: bool,
+    serve_host: str,
+    serve_port: int,
+) -> int:
     if not config_path.exists():
         console.print(f"[red]config not found: {config_path}[/red]")
         return 1
@@ -143,22 +152,65 @@ async def _run(config_path: Path, once: bool) -> int:
         ensemble_size=int(config.get("ensemble_size", 3)),
     )
 
-    if once:
-        stats = await orch.run_once()
-        console.print(stats)
+    # --serve runs the FastAPI ops app alongside whichever loop mode is chosen.
+    serve_task: asyncio.Task[None] | None = None
+    if serve:
+        from reverse_quant.observability import create_app
+        try:
+            import uvicorn
+        except ImportError:
+            console.print("[red]--serve requires `uvicorn` (already in deps; reinstall .[dev])[/red]")
+            return 1
+        app = create_app(repo)
+        cfg = uvicorn.Config(app, host=serve_host, port=serve_port, log_level="info")
+        server = uvicorn.Server(cfg)
+        serve_task = asyncio.create_task(server.serve())
+        console.print(
+            f"[green]/health, /metrics, /events, /alerts/{{id}} → "
+            f"http://{serve_host}:{serve_port}[/green]"
+        )
+
+    try:
+        if once:
+            stats = await orch.run_once()
+            console.print(stats)
+            return 0
+        if scheduler:
+            from reverse_quant.pipelines.scheduler import MonitoringScheduler
+            interval = int(config.get("interval_seconds", 600))
+            sched = MonitoringScheduler(orch, interval_seconds=interval)
+            await sched.serve_forever()
+            return 0
+        # default forever path
+        await orch.run_forever()
         return 0
-    await orch.run_forever()
-    return 0
+    finally:
+        if serve_task is not None:
+            serve_task.cancel()
+            with __import__("contextlib").suppress(asyncio.CancelledError):
+                await serve_task
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Run the reverse-quant monitoring loop")
     p.add_argument("--config", type=Path, required=True)
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--once", action="store_true")
-    g.add_argument("--forever", action="store_true")
+    g.add_argument("--once", action="store_true", help="run a single poll cycle and exit")
+    g.add_argument("--forever", action="store_true", help="plain asyncio loop")
+    g.add_argument("--scheduler", action="store_true", help="APScheduler interval loop (recommended for daemon mode)")
+    p.add_argument("--serve", action="store_true", help="also mount FastAPI ops app (/health, /metrics, /events)")
+    p.add_argument("--serve-host", default="127.0.0.1")
+    p.add_argument("--serve-port", type=int, default=8080)
     args = p.parse_args(argv)
-    return asyncio.run(_run(args.config, once=args.once))
+    return asyncio.run(_run(
+        args.config,
+        once=args.once,
+        forever=args.forever,
+        scheduler=args.scheduler,
+        serve=args.serve,
+        serve_host=args.serve_host,
+        serve_port=args.serve_port,
+    ))
 
 
 if __name__ == "__main__":

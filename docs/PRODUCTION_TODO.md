@@ -74,11 +74,10 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 4. **SQLite single-writer**: works for prototype, blows up the moment a second process reads while the orchestrator writes. **Migrate to Postgres** before any deployment longer than a demo. The repository abstraction is already there — just swap the URL in `engine_from_url`.
 
-5. **Scheduler**: `run_forever` is a plain `asyncio.sleep(...)` loop. For prod, use one of:
-    - **k8s CronJob** wrapping `run_once` (simplest, no daemon to babysit)
-    - **systemd timer** + service unit
-    - **APScheduler** in-process if you must keep it inside Python
-   Each monitor has `poll_interval_seconds` already — the scheduler just respects it.
+5. ✅ **DONE (F).** Scheduler options:
+    - `pipelines/scheduler.py::MonitoringScheduler` — APScheduler in-process (`--scheduler` flag)
+    - `deploy/k8s-cronjob.yaml` — k8s CronJob firing `--once` every 10 min + long-lived Deployment for `/metrics` & `/health`
+    - `deploy/Dockerfile` — non-root multi-stage image
 
 6. ✅ **DONE (A-1).** PDF wrapping hack removed. `CachedCorpus` now supports `text_blocks=[...]` alongside `pdf_paths=[...]`. `enrichment.enrich_event` ingests raw event content directly as a text block — no truncation, no synthetic PDF.
 

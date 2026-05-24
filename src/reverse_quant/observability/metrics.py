@@ -13,6 +13,7 @@ Conventions:
 from __future__ import annotations
 
 from prometheus_client import (
+    CONTENT_TYPE_LATEST,
     REGISTRY,
     CollectorRegistry,
     Counter,
@@ -20,6 +21,10 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
+
+# Prometheus text-format content-type. Re-exported so the FastAPI app
+# doesn't need its own prometheus_client import.
+METRICS_CONTENT_TYPE: str = CONTENT_TYPE_LATEST
 
 
 def _make_registry() -> CollectorRegistry:
