@@ -193,6 +193,7 @@ class EventRepository:
             is_significant=triage.is_significant,
             significance_score=triage.significance_score,
             triage_model=triage.triage_model,
+            triage_prompt_version=getattr(triage, "triage_prompt_version", "v1"),
             triage_timestamp=triage.triage_timestamp,
             reasoning=triage.reasoning,
             suggested_enrichment=triage.suggested_enrichment,

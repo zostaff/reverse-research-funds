@@ -20,12 +20,22 @@ from reverse_quant.provenance import utc_now
 
 Enrichment = Literal["full", "light", "skip"]
 
+# Bump this whenever _build_triage_prompt's wording changes. Persisted with
+# every TriageResult so we can A/B compare, replay against history, and roll
+# back if a prompt revision regresses precision/recall on the labeled fixtures
+# in tests/triage_fixtures.json.
+TRIAGE_PROMPT_VERSION: str = "v1"
+
 
 class TriageResult(BaseModel):
     event_id: str
     is_significant: bool
     significance_score: float = Field(ge=0.0, le=1.0)
     triage_model: str
+    triage_prompt_version: str = Field(
+        default=TRIAGE_PROMPT_VERSION,
+        description="Version tag of the triage prompt that produced this result.",
+    )
     triage_timestamp: datetime
     reasoning: str = Field(description="1-2 sentences. No speculation.")
     suggested_enrichment: Enrichment
@@ -107,6 +117,7 @@ def triage_event(event: MonitorEvent, client: AnthropicClient) -> TriageResult:
         is_significant=parsed.is_significant,
         significance_score=parsed.significance_score,
         triage_model=model,
+        triage_prompt_version=TRIAGE_PROMPT_VERSION,
         triage_timestamp=utc_now(),
         reasoning=parsed.reasoning,
         suggested_enrichment=parsed.suggested_enrichment,

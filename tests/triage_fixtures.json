@@ -1,0 +1,44 @@
+[
+  {
+    "name": "13F-HR new 5% position in single name",
+    "event_type": "13F-HR",
+    "raw_content": "Form 13F-HR filer disclosed a NEW position in NVDA representing 6.2% of total portfolio AUM, up from 0.0% in the prior quarter. No other top-10 holdings materially changed.",
+    "expected_significant": true,
+    "expected_enrichment": "full"
+  },
+  {
+    "name": "13F-HR routine quarterly metadata refresh",
+    "event_type": "13F-HR",
+    "raw_content": "Form 13F-HR/A filed solely to correct the filer's mailing address. No holdings reported in the amendment.",
+    "expected_significant": false,
+    "expected_enrichment": "skip"
+  },
+  {
+    "name": "13D announcing activist intent",
+    "event_type": "13D",
+    "raw_content": "Schedule 13D filed by Acme Activists LP disclosing 7.5% beneficial ownership in TGTCO and intent to engage with management regarding strategic alternatives.",
+    "expected_significant": true,
+    "expected_enrichment": "full"
+  },
+  {
+    "name": "13D/A trivial wording fix",
+    "event_type": "13D",
+    "raw_content": "Amendment No. 4 to Schedule 13D correcting a typographical error in Item 4 regarding the filer's mailing address. No change in beneficial ownership.",
+    "expected_significant": false,
+    "expected_enrichment": "skip"
+  },
+  {
+    "name": "ADV item 8 ML language removed",
+    "event_type": "ADV",
+    "raw_content": "Annual amendment to Form ADV Part 2A. Item 8 'Methods of Analysis' previously stated: 'We employ supervised learning models trained on transactional flow data.' That sentence has been removed in this amendment with no replacement.",
+    "expected_significant": true,
+    "expected_enrichment": "full"
+  },
+  {
+    "name": "ADV AUM update only",
+    "event_type": "ADV",
+    "raw_content": "Annual ADV amendment. Item 5.F: regulatory assets under management updated to $12.4B from $11.8B. No other changes.",
+    "expected_significant": false,
+    "expected_enrichment": "skip"
+  }
+]

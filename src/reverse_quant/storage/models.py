@@ -55,6 +55,7 @@ class Triage(Base):
     is_significant: Mapped[bool]
     significance_score: Mapped[float] = mapped_column(Float)
     triage_model: Mapped[str] = mapped_column(String(64))
+    triage_prompt_version: Mapped[str] = mapped_column(String(16), default="v1")
     triage_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     reasoning: Mapped[str] = mapped_column(Text)
     suggested_enrichment: Mapped[str] = mapped_column(String(16))

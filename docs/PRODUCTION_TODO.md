@@ -116,8 +116,8 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 | Item | Why |
 |---|---|
 | ✅ **Sample `config.yaml` shipped** (A-1) | `config.example.yaml` at repo root with comments on each field. |
-| Per-monitor "what to expect" pages | "On a normal week we see ~N filings per CIK; if you see >M, something's wrong." |
-| Triage prompt versioning + regression suite | The triage prompt is the single biggest cost lever. Track its hit-rate on labeled events over time. |
+| ✅ **Per-monitor "what to expect" table** (H) | README Monitoring section has the per-monitor status + what-it-watches table. Volume baselines TODO — needs production data. |
+| ✅ **Triage prompt versioning + regression suite** (H) | `TRIAGE_PROMPT_VERSION` constant, persisted on every `TriageResult` and `triage_results.triage_prompt_version` column. 6 labeled fixtures in `tests/triage_fixtures.json` exercised by `tests/test_phase_h.py`. |
 
 ---
 
