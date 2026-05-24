@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import structlog
 
+from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
 
@@ -90,7 +91,10 @@ class UsptoMonitor:
             "rows": self.rows_per_query,
             "sort": "execution_date desc",
         }
-        resp = await client.get(USPTO_ASSIGNMENT_URL, params=params)
+        resp = await get_with_backoff(client, USPTO_ASSIGNMENT_URL, params=params, monitor="uspto")
+        if resp is None:
+            log.warning("uspto.exhausted_retries", assignee=assignee)
+            return []
         if resp.status_code != 200:
             log.warning(
                 "uspto.fetch_failed",

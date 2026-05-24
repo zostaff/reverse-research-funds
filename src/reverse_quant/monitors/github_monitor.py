@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import structlog
 
+from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
 
@@ -92,11 +93,16 @@ class GithubMonitor:
         headers: dict[str, str],
     ) -> list[MonitorEvent]:
         q = f"author-email:@{domain}"
-        resp = await client.get(
+        resp = await get_with_backoff(
+            client,
             GITHUB_COMMIT_SEARCH,
             params={"q": q, "sort": "author-date", "order": "desc", "per_page": self.per_page},
             headers=headers,
+            monitor="github",
         )
+        if resp is None:
+            log.warning("github.exhausted_retries", domain=domain)
+            return []
         if resp.status_code == 403:
             log.warning(
                 "github.rate_limited",

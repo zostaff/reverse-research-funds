@@ -12,9 +12,11 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from reverse_quant.redaction import redact
 from reverse_quant.storage.models import (
     Alert,
     Base,
@@ -23,6 +25,8 @@ from reverse_quant.storage.models import (
     MonitorCursor,
     Triage,
 )
+
+log = structlog.get_logger(__name__)
 
 # Allowlist of source-URL hosts the repository will persist events from.
 # Refusal is a hard error — protects against a misbehaving / compromised monitor
@@ -98,15 +102,25 @@ class EventRepository:
         """Persist a MonitorEvent (duck-typed to avoid an import cycle).
 
         Rejects events whose `source_url` host is not on the allowlist.
+        Redacts secrets from raw_content before persistence (see
+        `reverse_quant.redaction`).
         """
         self._check_source_url(event.source_url)
+        redacted_content, matched = redact(event.raw_content)
+        if matched:
+            log.warning(
+                "event.secrets_redacted",
+                event_id=event.event_id,
+                source=event.source,
+                patterns=matched,
+            )
         row = Event(
             id=event.event_id,
             source=event.source,
             source_url=event.source_url,
             source_document_hash=event.source_document_hash,
             fetch_timestamp=event.fetch_timestamp,
-            raw_content=event.raw_content,
+            raw_content=redacted_content,
             entity_ids_json=json.dumps(list(event.entity_ids)),
             event_type=event.event_type,
             metadata_json=json.dumps(dict(event.metadata)),

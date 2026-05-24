@@ -15,6 +15,7 @@ from datetime import date
 import structlog
 
 from reverse_quant.alerts.base import AlertChannel, payload_from_enrichment
+from reverse_quant.alerts.rate_limiter import AlertRateLimiter
 from reverse_quant.client import AnthropicClient
 from reverse_quant.monitors.base import Monitor
 from reverse_quant.observability import metrics as _m
@@ -38,6 +39,7 @@ class MonitoringOrchestrator:
         *,
         ensemble_size: int = 3,
         daily_cost_cap_usd: float | None = None,
+        alert_rate_limiter: AlertRateLimiter | None = None,
     ) -> None:
         self.monitors = monitors
         self.triage_client = triage_client
@@ -55,6 +57,9 @@ class MonitoringOrchestrator:
         )
         self._spend_day: date | None = None
         self._spend_today_usd: float = 0.0
+        # Default: 5 alerts per (entity, event_type) per hour. Pass an explicit
+        # limiter to override, or None to disable rate-limiting entirely.
+        self.alert_rate_limiter = alert_rate_limiter
 
     def _check_budget_resets(self) -> None:
         """Reset the daily spend counter at UTC midnight."""
@@ -136,6 +141,19 @@ class MonitoringOrchestrator:
             _m.ENRICHED_EVENTS.labels(source=ev.source, path=path).inc()
             self.repository.save_enrichment(enriched)
             stats["enriched"] += 1
+
+            # Rate-limit check: silently drop alerts beyond the cap.
+            if self.alert_rate_limiter is not None:
+                entity = ev.entity_ids[0] if ev.entity_ids else "_"
+                if not self.alert_rate_limiter.allow(entity, ev.event_type):
+                    stats.setdefault("alerts_rate_limited", 0)
+                    stats["alerts_rate_limited"] += 1
+                    log.info(
+                        "orchestrator.alert_rate_limited",
+                        entity_id=entity,
+                        event_type=ev.event_type,
+                    )
+                    continue
 
             payload = payload_from_enrichment(enriched, ev)
             for chan in self.alert_channels:

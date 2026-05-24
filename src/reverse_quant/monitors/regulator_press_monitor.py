@@ -15,6 +15,7 @@ import feedparser
 import httpx
 import structlog
 
+from reverse_quant.monitors._http_retry import get_with_backoff
 from reverse_quant.monitors.base import MonitorEvent, make_event_id
 from reverse_quant.provenance import sha256_hex, utc_now
 
@@ -83,7 +84,10 @@ class RegulatorPressMonitor:
     async def _poll_feed(
         self, client: httpx.AsyncClient, label: str, url: str
     ) -> list[MonitorEvent]:
-        resp = await client.get(url)
+        resp = await get_with_backoff(client, url, monitor=f"press.{label}")
+        if resp is None:
+            log.warning("press.exhausted_retries", regulator=label)
+            return []
         if resp.status_code != 200:
             log.warning(
                 "press.fetch_failed",

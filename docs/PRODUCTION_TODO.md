@@ -70,7 +70,7 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 
 2. ✅ **DONE (A-1).** SEC User-Agent: `EdgarMonitor.__init__` raises ValueError on `noreply` / `users.noreply.github` substrings. README guidance still pending.
 
-3. **Backoff on 429/503 beyond the per-request limiter.** The limiter throttles in-flight requests, but a sustained 429 should add exponential backoff + jitter at the monitor level. Add to `MonitoringOrchestrator.run_forever`.
+3. ✅ **DONE (E).** Backoff on 429/503: `monitors/_http_retry.py::get_with_backoff` — exponential + jitter, honors Retry-After and X-RateLimit-Reset. Wired into USPTO / GitHub / regulator-press monitors.
 
 4. **SQLite single-writer**: works for prototype, blows up the moment a second process reads while the orchestrator writes. **Migrate to Postgres** before any deployment longer than a demo. The repository abstraction is already there — just swap the URL in `engine_from_url`.
 
@@ -107,8 +107,8 @@ Last reviewed: 2026-05-22 (commit `b28fb30` on `feature/monitoring-layer`).
 | Item | Why |
 |---|---|
 | ✅ **Validate `source_url` against an allowlist** (A-1) | `EventRepository(allowed_source_hosts=...)`; default covers SEC/SEBI/FCA/ESMA/BaFin/USPTO/CourtListener/GitHub; raises `DisallowedSourceURLError`. |
-| Strip secrets from `raw_content` before storing | If a monitor accidentally captures an auth-token-in-URL, it lands in SQLite. Add a redaction pass. |
-| Rate-limit alerts per (entity_id, event_type) per hour | Prevent runaway alert storms on an entity that suddenly files 20 amendments. |
+| ✅ **Strip secrets from `raw_content`** (E) | `redaction.redact()` runs in `EventRepository.save_event`; catches Anthropic/OpenAI/GitHub/AWS/Slack tokens, JWTs, Bearer headers, PEM private keys. |
+| ✅ **Rate-limit alerts per (entity_id, event_type)** (E) | `AlertRateLimiter` sliding-window; orchestrator silently drops alerts beyond cap, surfaces `alerts_rate_limited` in stats. |
 
 ### Documentation / DX (P2)
 
