@@ -1,0 +1,52 @@
+# Example configuration for `python scripts/run_monitor.py --config config.yaml`.
+#
+# Copy to `config.yaml` and edit before running. config.yaml is gitignored.
+
+# SQLAlchemy URL. Use sqlite for dev; switch to postgres for any deployment
+# longer than a demo. See docs/PRODUCTION_TODO.md → Hardening §4.
+db_url: sqlite:///reverse_quant.db
+
+# REQUIRED for EDGAR. Must be `<Real Name / Org> <real-contact-email>`.
+# SEC blocks noreply / users.noreply.github.com domains — EdgarMonitor
+# will refuse to start with one.
+user_agent: "Your Name your@email.com"
+
+# Number of independent LLM runs per significant event. 3 is the cost/safety
+# sweet spot; 5 catches more variation, 1 disables ensemble voting.
+ensemble_size: 3
+
+# Stop triggering enrichment for the rest of the day once this is exceeded.
+# Triage still runs (it is cheap). Set to 0 to disable the breaker.
+daily_cost_cap_usd: 10.0
+
+monitors:
+  - type: edgar
+    # Either inline CIKs:
+    # ciks: ["0001067983", "0001423053"]
+    # Or omit `ciks` to pull from the tracked_entities registry:
+    form_types: ["13F-HR", "13D", "13G", "ADV"]
+
+  # USPTO / PACER / regulator press / GitHub are stubs in this commit; do not
+  # configure them yet.
+
+alerts:
+  - type: stdout
+  - type: file
+    path: data/alerts.jsonl
+  # Slack incoming webhook (https://api.slack.com/messaging/webhooks).
+  # Use $VAR_NAME to read from environment — never commit raw URLs.
+  # - type: slack
+  #   webhook_url: $SLACK_WEBHOOK_URL
+  #   channel: "#monitoring"
+  # Email via Sendgrid / Postmark (SMTP is intentionally not supported).
+  # - type: email
+  #   provider: sendgrid           # or postmark
+  #   sender: alerts@yourdomain.tld
+  #   recipients: ["oncall@yourdomain.tld"]
+  #   api_key: $SENDGRID_API_KEY
+  # Generic outbound HTTP — PagerDuty / OpsGenie / Discord / custom router.
+  # - type: webhook
+  #   url: https://events.pagerduty.com/v2/enqueue
+  #   bearer_token: $PD_INTEGRATION_KEY
+  #   headers:
+  #     X-Tenant: "primary"

@@ -1,0 +1,189 @@
+# k8s CronJob: fires `run_monitor.py --once` on a cron schedule.
+# Recommended over a long-lived daemon — no scheduler to babysit, no overlap
+# concerns, and resource limits apply per-cycle.
+#
+# Requires a Secret with ANTHROPIC_API_KEY (and any provider keys for alert
+# channels) and a PersistentVolumeClaim if the SQLite DB is used. For
+# production, point at a managed Postgres via `db_url` in config.yaml and
+# drop the PVC.
+#
+# Apply: kubectl apply -f deploy/k8s-cronjob.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: reverse-quant-monitor
+  labels:
+    app: reverse-quant
+spec:
+  schedule: "*/10 * * * *"   # every 10 minutes
+  concurrencyPolicy: Forbid  # never run two cycles simultaneously
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 540  # kill cycles that run >9 minutes
+      backoffLimit: 1
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: reverse-quant
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            fsGroup: 10001
+          containers:
+            - name: monitor
+              image: ghcr.io/zostaff/reverse-quant:latest
+              imagePullPolicy: IfNotPresent
+              args:
+                - "--config"
+                - "/etc/reverse-quant/config.yaml"
+                - "--once"
+              env:
+                - name: ANTHROPIC_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: reverse-quant-secrets
+                      key: anthropic_api_key
+                - name: EDGAR_USER_AGENT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: reverse-quant-config
+                      key: edgar_user_agent
+                - name: SLACK_WEBHOOK_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: reverse-quant-secrets
+                      key: slack_webhook_url
+                      optional: true
+                - name: SENDGRID_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: reverse-quant-secrets
+                      key: sendgrid_api_key
+                      optional: true
+              resources:
+                requests:
+                  cpu: "100m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "1000m"
+                  memory: "1Gi"
+              volumeMounts:
+                - name: config
+                  mountPath: /etc/reverse-quant
+                  readOnly: true
+                - name: data
+                  mountPath: /app/data
+          volumes:
+            - name: config
+              configMap:
+                name: reverse-quant-config
+                items:
+                  - key: config.yaml
+                    path: config.yaml
+            - name: data
+              persistentVolumeClaim:
+                claimName: reverse-quant-data
+---
+# Companion Deployment for the ops surface (/metrics, /health, /events).
+# This is the long-lived sibling of the CronJob: it doesn't run cycles itself,
+# just exposes the read-only HTTP surface over the same DB.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reverse-quant-ops
+  labels:
+    app: reverse-quant
+    component: ops
+spec:
+  replicas: 1   # single writer to the local DB; multiply only with Postgres
+  selector:
+    matchLabels:
+      app: reverse-quant
+      component: ops
+  template:
+    metadata:
+      labels:
+        app: reverse-quant
+        component: ops
+    spec:
+      serviceAccountName: reverse-quant
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: ops
+          image: ghcr.io/zostaff/reverse-quant:latest
+          # --once would exit; we want --forever (or --scheduler) plus --serve.
+          # In ops-only mode we use a no-op poll interval and rely on the
+          # CronJob above for actual work. Adjust if you prefer a single Pod.
+          args:
+            - "--config"
+            - "/etc/reverse-quant/config-ops.yaml"
+            - "--scheduler"
+            - "--serve"
+            - "--serve-host"
+            - "0.0.0.0"
+            - "--serve-port"
+            - "8080"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: "100m", memory: "256Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }
+          volumeMounts:
+            - { name: config, mountPath: /etc/reverse-quant, readOnly: true }
+            - { name: data,   mountPath: /app/data }
+      volumes:
+        - name: config
+          configMap:
+            name: reverse-quant-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: reverse-quant-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reverse-quant-ops
+  labels:
+    app: reverse-quant
+    component: ops
+spec:
+  selector:
+    app: reverse-quant
+    component: ops
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reverse-quant
+---
+# PrometheusOperator ServiceMonitor — drop if you don't run the operator.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: reverse-quant-ops
+  labels:
+    app: reverse-quant
+spec:
+  selector:
+    matchLabels:
+      app: reverse-quant
+      component: ops
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

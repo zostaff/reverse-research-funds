@@ -99,6 +99,127 @@ estimate before you spend, and `CachedCorpus.cost_report()` shows the breakdown 
 - **EDGAR coverage is partial for Form ADV.** Brochure annual amendments live on IAPD,
   not EDGAR — see notebook 02 for the workaround.
 
+## Monitoring (continuous-watch layer)
+
+The techniques are one-shot — you point them at a corpus, you get an answer.
+The `monitors/`, `pipelines/`, `alerts/`, `storage/`, `observability/` packages
+turn that into a **near-real-time, poll-based, rate-limited** loop: watch public
+sources, triage cheaply, enrich expensively only when warranted, and emit
+analyzed alerts with full provenance.
+
+```
+[ EdgarMonitor | UsptoMonitor | GithubMonitor | RegulatorPressMonitor ]
+              ↓ (live HTTP, retry-with-backoff, per-entity cursor)
+   Deduplicator               ← SQLite-backed; never re-analyze the same event
+              ↓
+   triage_event()             ← Haiku-class call; cheap "significant vs noise"
+              ↓ (only significant; honors a per-day cost-cap breaker)
+   enrich_event()             ← ensemble hostile_review × N + quote verification
+                                + document_map (large events)
+                                + triangulate_claim (against entity history)
+              ↓
+   AlertPayload → channels    ← stdout / file / Slack webhook / Sendgrid+Postmark
+                                / generic webhook (rate-limited per entity)
+              ↓
+   FastAPI /health /metrics /events /alerts/{id}   ← read-only ops surface
+```
+
+### Anti-hallucination contract
+
+Every claim that reaches an alert has been:
+
+  1. produced by ≥ ⌈N/2⌉+1 of the N ensemble runs (consensus), AND
+  2. verified by substring-match against the source document
+     (case- and whitespace-insensitive).
+
+Claims that fail either gate are kept in the DB with
+`verification_status="failed"` but excluded from the outgoing payload.
+[`notebooks/04_monitoring_demo.ipynb`](notebooks/04_monitoring_demo.ipynb)
+deliberately injects a fabricated quote to demonstrate the rejection.
+
+In addition, `raw_content` is run through `reverse_quant.redaction.redact`
+before persistence — Anthropic / OpenAI / GitHub / AWS / Slack tokens, JWTs,
+PEM private keys, and Bearer headers are replaced with `[REDACTED]`. The DB
+never holds a live secret.
+
+### What each monitor watches
+
+| Monitor | Source | Working? | What it surfaces |
+|---|---|---|---|
+| `EdgarMonitor` | SEC EDGAR per-CIK Atom feed | ✅ live | 13F-HR / 13D / 13G / ADV filings |
+| `UsptoMonitor` | USPTO Patent Assignment Search | ✅ live | Patent assignments where a tracked entity is assignee |
+| `GithubMonitor` | GitHub commit search | ✅ live | Public commits authored from a tracked email domain |
+| `RegulatorPressMonitor` | SEC/SEBI/FCA/ESMA/BaFin RSS | ✅ live | Press releases mentioning a tracked alias |
+| `PacerMonitor` | PACER / CourtListener | 🟡 stub | Federal-court dockets (paid; impl deferred) |
+
+Each working monitor honors a per-entity cursor (in `monitor_cursors`), so a
+re-run skips events it has already seen instead of re-fetching the whole tail.
+
+### Alert channels
+
+| Channel | Working? | Config |
+|---|---|---|
+| `StdoutChannel` | ✅ | no config |
+| `FileChannel` (JSON-lines) | ✅ | `path: data/alerts.jsonl` |
+| `SlackChannel` | ✅ Block Kit via incoming webhook | `webhook_url: $SLACK_WEBHOOK_URL` |
+| `EmailChannel` | ✅ Sendgrid + Postmark + custom | `provider: sendgrid \| postmark \| custom`, `api_key: $...` |
+| `WebhookChannel` | ✅ generic JSON POST | `url: https://...`, optional `bearer_token`, `headers` |
+
+The orchestrator silently drops alerts that exceed the per-`(entity_id, event_type)`
+sliding-window cap (default: pass `AlertRateLimiter` explicitly to enable).
+
+### Run it
+
+```bash
+python scripts/seed_database.py
+python scripts/run_monitor.py --config config.yaml --once       # one cycle
+python scripts/run_monitor.py --config config.yaml --scheduler  # APScheduler daemon
+python scripts/run_monitor.py --config config.yaml --scheduler --serve  # daemon + FastAPI
+```
+
+Live deployment: see [`deploy/`](deploy/) for the Dockerfile, k8s manifest
+(CronJob + Deployment + Service + ServiceMonitor), and migration notes.
+
+### Ops surface (with `--serve`)
+
+- `GET /health`           → liveness; reaches into the DB
+- `GET /metrics`          → Prometheus text format
+- `GET /events?limit=N`   → recent events (no raw_content)
+- `GET /alerts/{id}`      → full provenance trace for an alert
+- `GET /budget`           → current UTC-day enrichment spend
+
+### Cost projection
+
+```python
+from reverse_quant.cost_calculator import estimate_monitoring_cost
+estimate_monitoring_cost(events_per_day=200, enrichment_fraction=0.05, ensemble_size=3)
+# → daily/monthly USD breakdown for triage + enrichment
+```
+
+`Config.daily_cost_cap_usd` (also `daily_cost_cap_usd` constructor arg on the
+orchestrator) is a hard breaker — when exceeded, triage still runs and rows
+are still persisted; only the expensive enrichment pass is skipped until the
+next UTC day.
+
+### Triage prompt versioning
+
+Every `TriageResult` carries a `triage_prompt_version` string (`v1` today).
+Bump it in [`pipelines/triage.py`](src/reverse_quant/pipelines/triage.py)
+whenever you change the wording, and run the regression suite in
+[`tests/triage_fixtures.json`](tests/triage_fixtures.json) before merging. The
+DB column persists the version so you can A/B compare or roll back.
+
+### What this is NOT (monitoring edition)
+
+- **Not real-time** — explicitly poll-based and rate-limited by the upstream
+  source. Polling intervals are conservative (10 min for EDGAR, hourly for
+  press, daily for USPTO).
+- **Not a deployment** — `deploy/k8s-cronjob.yaml` is a reference manifest,
+  not a managed offering.
+- **Not a replacement for human review** — provenance + verification protect
+  against fabricated quotes, but the assertion that the verified quote actually
+  *means* what the alert summary says still requires a reader.
+
 ## Use without an API key — via MCP
 
 If you don't want to spend Anthropic API credits, this repo ships a
