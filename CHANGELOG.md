@@ -43,7 +43,11 @@ Initial public release. Two layers shipped together:
   webhook. Per-(entity, event-type) sliding-window rate limiting.
 - Pipeline: `Deduplicator` (SQLite-backed) → `triage_event` (Haiku-class) →
   `enrich_event` (ensemble × N hostile_review + document_map for large events
-  + triangulation against the entity's recent history) → `AlertChannel.send`.
+  + triangulation against the entity's recent history using the strongest
+  *verified* claim from hostile_review — killshot if present, otherwise the
+  first verified contradiction with verbatim quote + page ref; triangulation
+  is skipped entirely when no verifiable claim survives, saving an LLM call
+  per such event) → `AlertChannel.send`.
 - **Anti-hallucination contract**: every quote that reaches an alert was
   produced by ≥⌈N/2⌉+1 ensemble runs AND verified against the source
   document via case-/whitespace-insensitive substring match. Failed-

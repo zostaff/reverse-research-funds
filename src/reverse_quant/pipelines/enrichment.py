@@ -269,17 +269,9 @@ def enrich_event(
     if not is_light and len(event.raw_content) >= _DOCMAP_MIN_CHARS:
         document_map_result = _extract_document_map_from_text(event, client)
 
-    triangulation_results: list[TriangulationResult] = []
-    if not is_light and repository is not None and event.entity_ids:
-        triangulation_results = _triangulate_against_history(
-            event=event,
-            repository=repository,
-            client=client,
-            max_claims=2,
-        )
-
-    cost_after = client.total_cost_so_far()
-
+    # Compute consensus + verify quotes BEFORE triangulating. Triangulation
+    # uses the strongest *verified* claim, so it has to wait for that work.
+    # None of these intermediate steps cost LLM tokens.
     consensus, agreement = _agreement([r.contradictions for r in per_run])
     # take the first run as the structural template; replace contradictions with consensus
     template = per_run[0]
@@ -298,6 +290,20 @@ def enrich_event(
         extraction_model=client.config.model_main,
     )
     verified_review = _filter_verified(merged, trails)
+
+    triangulation_results: list[TriangulationResult] = []
+    if not is_light and repository is not None and event.entity_ids:
+        claim = _extract_triangulation_claim(verified_review, event)
+        if claim is not None:
+            triangulation_results = _triangulate_against_history(
+                claim=claim,
+                event=event,
+                repository=repository,
+                client=client,
+                max_claims=2,
+            )
+
+    cost_after = client.total_cost_so_far()
 
     direct = sum(1 for t in trails if t.verification_status == "verified")
     total_evidence = len(trails)
@@ -328,15 +334,40 @@ def enrich_event(
     )
 
 
+def _extract_triangulation_claim(
+    verified_review: HostileReviewResult, event: MonitorEvent
+) -> str | None:
+    """Derive the strongest claim to triangulate from the verified hostile
+    review. Returns None if there's nothing solid enough to bother with.
+
+    Preference order:
+      1. The killshot if present (the single fact that would invalidate the
+         hypothesis — strongest signal).
+      2. The first verified contradiction (verbatim quote + why-it-contradicts).
+      3. None — meaning hostile_review didn't produce a verifiable claim, so
+         we don't waste a triangulation call on a placeholder.
+    """
+    if verified_review.killshot:
+        return f"On {event.event_type}: {verified_review.killshot.strip()}"
+    if verified_review.contradictions:
+        c = verified_review.contradictions[0]
+        return (
+            f"On {event.event_type} ({c.page_ref}): "
+            f"document states {c.quote!r}. {c.why_it_contradicts.strip()}"
+        )
+    return None
+
+
 def _triangulate_against_history(
     *,
+    claim: str,
     event: MonitorEvent,
     repository: EventRepository,
     client: AnthropicClient,
     max_claims: int = 2,
 ) -> list[TriangulationResult]:
     """For the first tracked entity in this event, find recent related events
-    and triangulate the most-significant claim against two of them.
+    and triangulate `claim` against two of them.
 
     Returns 0..max_claims TriangulationResults. Soft-fails on any error —
     enrichment never blocks on triangulation.
@@ -351,14 +382,6 @@ def _triangulate_against_history(
         )
         if len(related) < 2:
             return []
-        # The "claim" is a one-sentence summary of what makes this event
-        # significant. We use the triage reasoning as the seed — it is already
-        # written for that purpose and is cheap to reuse.
-        claim = (
-            f"Event {event.event_type} for entity {entity} on "
-            f"{event.fetch_timestamp.date().isoformat()}: "
-            "the most-significant observation triage flagged."
-        )
         result = triangulate_claim(
             claim=claim,
             source_a=event.raw_content[:8000],

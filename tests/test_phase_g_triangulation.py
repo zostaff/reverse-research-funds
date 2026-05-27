@@ -151,3 +151,84 @@ def test_enrichment_skips_triangulation_on_light_path(
     )
     assert enriched.triangulation_results == []
     assert len(sdk.calls) == 1
+
+
+# ----- _extract_triangulation_claim -------------------------------------
+
+
+def test_extract_triangulation_claim_prefers_killshot():
+    from reverse_quant.pipelines.enrichment import _extract_triangulation_claim
+    from reverse_quant.techniques.hostile_review import HostileReviewResult
+
+    review = HostileReviewResult(
+        contradictions=[],
+        killshot="Table 3 lists positions the prose denies on p.14.",
+        alternative_hypothesis="alt",
+        defense_requirements=[],
+    )
+    claim = _extract_triangulation_claim(review, _event("ev"))
+    assert claim is not None
+    assert "Table 3" in claim
+    assert "ADV" in claim  # event_type embedded
+
+
+def test_extract_triangulation_claim_falls_back_to_first_contradiction():
+    from reverse_quant.pipelines.enrichment import _extract_triangulation_claim
+    from reverse_quant.techniques.hostile_review import Contradiction, HostileReviewResult
+
+    review = HostileReviewResult(
+        contradictions=[
+            Contradiction(
+                quote="we do not trade index constituents",
+                page_ref="p.14",
+                why_it_contradicts="Table 3 lists 12 such trades.",
+            )
+        ],
+        killshot=None,
+        alternative_hypothesis="alt",
+        defense_requirements=[],
+    )
+    claim = _extract_triangulation_claim(review, _event("ev"))
+    assert claim is not None
+    assert "p.14" in claim
+    assert "Table 3 lists" in claim
+
+
+def test_extract_triangulation_claim_returns_none_when_nothing_verified():
+    """If verified_review has no killshot and no surviving contradictions,
+    we skip triangulation rather than waste a call on a placeholder claim."""
+    from reverse_quant.pipelines.enrichment import _extract_triangulation_claim
+    from reverse_quant.techniques.hostile_review import HostileReviewResult
+
+    review = HostileReviewResult(
+        contradictions=[],
+        killshot=None,
+        alternative_hypothesis="alt",
+        defense_requirements=[],
+    )
+    assert _extract_triangulation_claim(review, _event("ev")) is None
+
+
+def test_enrichment_skips_triangulation_when_no_verified_claim(
+    fake_client_factory, repo_with_history
+):
+    """If hostile_review produces only a fabricated quote (rejected by
+    verification), there's no real claim → triangulation skipped + we save
+    an LLM call."""
+    fake_quote = "this exact text is nowhere in the source document body"
+    client, sdk = fake_client_factory([make_response(_hr(fake_quote))] * 3)
+
+    triage = TriageResult(
+        event_id="fake", is_significant=True, significance_score=0.9,
+        triage_model="t", triage_timestamp=utc_now(),
+        reasoning="r", suggested_enrichment="full",
+    )
+    enriched = enrich_event(
+        _event("fake"), triage, client,
+        ensemble_size=3, repository=repo_with_history,
+    )
+    # 3 hr calls, but no triangulation — fake quote got dropped at verification.
+    assert enriched.triangulation_results == []
+    assert len(sdk.calls) == 3
+    assert enriched.hostile_review is not None
+    assert enriched.hostile_review.contradictions == []
