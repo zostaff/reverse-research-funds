@@ -1,8 +1,27 @@
 # reverse-quant
 
-A small Python library and a set of notebooks demonstrating six techniques for
+[![CI](https://github.com/zostaff/reverse-research-funds/actions/workflows/ci.yml/badge.svg)](https://github.com/zostaff/reverse-research-funds/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://github.com/zostaff/reverse-research-funds)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
+[![Type-checked: mypy strict](https://img.shields.io/badge/mypy-strict-blue.svg)](http://mypy-lang.org/)
+
+A Python library + a continuous-monitoring layer for
 **reverse-engineering hedge-fund strategies from public regulatory documents** using
-the Anthropic API. It accompanies an article on the Jane Street / SEBI case.
+the Anthropic API.
+
+  - **Six LLM techniques** (hostile review, ensemble framing, temporal diff,
+    triangulation, document map, adversarial interrogation) — see
+    [The six techniques](#the-six-techniques-in-one-line-each).
+  - **Monitoring layer** that polls SEC EDGAR / USPTO / GitHub / regulator
+    press feeds, triages cheaply, enriches expensively with full provenance,
+    and emits analyzed alerts to Slack / email / webhooks / stdout — see
+    [Monitoring](#monitoring-continuous-watch-layer).
+  - **MCP server** so you can run the techniques from Claude Desktop on your
+    subscription instead of metered API credits — see
+    [Use without an API key](#use-without-an-api-key--via-mcp).
+
+It accompanies an article on the Jane Street / SEBI case.
 
 > **Article:** _coming soon — link will be added once the article is published._
 
@@ -306,14 +325,16 @@ print(review.killshot or "no killshot found in corpus")
 
 ## Contributing
 
-PRs welcome, especially:
+PRs welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the dev loop, where
+contributions are most useful, and where the bar is high (anti-hallucination
+contract + triage prompt changes).
 
-- Additional techniques (parametric prompts to find prompt-injection / hallucination modes
-  of the existing ones).
-- Failure-mode test cases (documents where a technique should NOT find anything but does).
-- Vendor-specific market-data loaders for `market_data/`.
-
-Run `ruff check src/ tests/`, `mypy src/`, and `pytest` before opening a PR.
+  - [`CHANGELOG.md`](CHANGELOG.md) — what shipped in each release.
+  - [`SECURITY.md`](SECURITY.md) — how to report vulnerabilities (do not file
+    a public issue).
+  - [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
+  - [`docs/PRODUCTION_TODO.md`](docs/PRODUCTION_TODO.md) — what works, what's
+    stubbed, what's hacky.
 
 ## License
 

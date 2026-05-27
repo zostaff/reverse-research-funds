@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/zostaff/reverse-research-funds/security/advisories/new
+    about: Report security issues privately (NOT as a regular issue). See SECURITY.md.
+  - name: Question / discussion
+    url: https://github.com/zostaff/reverse-research-funds/discussions
+    about: Use Discussions for open-ended questions. Issues are for actionable bugs / features.
